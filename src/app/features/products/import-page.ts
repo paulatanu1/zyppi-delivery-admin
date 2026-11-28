@@ -64,6 +64,35 @@ const COLUMN_HELP: [string, string][] = [
   ['active', 'yes / no. Empty = yes for new products.'],
 ];
 
+/** Loads a cross-site photo with CORS and re-encodes it (lossless PNG; compressImage shrinks it next). */
+function imageViaBrowser(url: string, timeoutMs = 15_000): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error('not loadable'));
+    };
+    img.onload = () => {
+      clearTimeout(timer);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      if (!canvas.width || !canvas.height) return reject(new Error('empty'));
+      try {
+        canvas.getContext('2d')!.drawImage(img, 0, 0);
+        // Throws (SecurityError) when the site didn't allow CORS.
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('blocked'))), 'image/png');
+      } catch (e) {
+        reject(e as Error);
+      }
+    };
+    img.src = url;
+  });
+}
+
 /** Photo links copied at the same time. */
 const IMAGE_CONCURRENCY = 5;
 
@@ -412,7 +441,7 @@ export class ImportPage {
       const copyOne = async (name: string) => {
         try {
           const blob = isLink(name)
-            ? await this.api.fetchImageFromUrl(name)
+            ? await this.fetchLink(name)
             : this.images().find((f) => f.name.toLowerCase() === name.toLowerCase())!;
           urls.set(keyOf(name), await this.api.uploadImage(blob, 'products'));
         } catch (e) {
@@ -479,6 +508,23 @@ export class ImportPage {
     } finally {
       this.outcomes.set(outcomes.sort((a, b) => a.row - b.row));
       this.progress.set(100);
+    }
+  }
+
+  /**
+   * A photo link's bytes, to be stored in our Storage: through the server
+   * first (most shop CDNs block browsers); if that fails (some sites block
+   * cloud servers), loaded in the browser as a CORS image when the site
+   * allows it. The admin CSP allows https images but not fetch() to other
+   * sites, hence <img> + canvas. The link itself is never saved.
+   */
+  private async fetchLink(url: string): Promise<Blob> {
+    try {
+      return await this.api.fetchImageFromUrl(url);
+    } catch (serverError) {
+      const blob = await imageViaBrowser(url).catch(() => null);
+      if (blob) return blob;
+      throw serverError;
     }
   }
 
