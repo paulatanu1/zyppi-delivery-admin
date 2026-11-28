@@ -143,6 +143,11 @@
                 {{ discount(v) }}% off · customer pays {{ v.price! * 100 | rupees }}
               </div>
             }
+            @if (v.id && costs()[v.id] !== undefined) {
+              <div class="z-caption -mt-2">
+                Purchase price {{ costs()[v.id] | rupees }} (from bulk upload)
+              </div>
+            }
           }
         </div>
         <button

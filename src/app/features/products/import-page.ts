@@ -39,16 +39,33 @@ const COLUMN_HELP: [string, string][] = [
     'key',
     'Same key on several rows = one product with several sizes. Optional for single-size products.',
   ],
-  ['name', 'Product name, e.g. “Amul Butter”. Needed once per new product.'],
+  [
+    'name',
+    'Product name with brand in CAPITAL LETTERS, e.g. “AMUL GOLD Full Cream Milk”. Needed once per new product.',
+  ],
   ['description', 'Optional.'],
-  ['category', 'Top-level category name exactly as in Categories, e.g. “Dairy”.'],
-  ['subcategory', 'Optional sub-category name under that category.'],
+  [
+    'category',
+    'Top-level category name, e.g. “Dairy”. A new name creates the category (see the Categories sheet for existing ones).',
+  ],
+  ['subcategory', 'Optional sub-category under that category. A new name creates it.'],
   ['variant', 'Size of this row, e.g. “500 g”. One row per size.'],
-  ['price', 'Selling price in ₹, e.g. 56 or 56.50.'],
-  ['mrp', 'MRP in ₹. Empty = same as price (no discount).'],
-  ['image', 'An https:// link, or a photo file name you select below (e.g. butter.jpg).'],
+  [
+    'Purchase Price (₹)',
+    'Supplier / purchase cost in ₹. Optional; staff-only, never shown in the app.',
+  ],
+  ['Sell to Me Price (₹)', 'Leave blank (not imported).'],
+  ['Actual Sale Price (₹)', 'Your selling price in ₹, e.g. 56 or 56.50.'],
+  ['Product MRP (₹)', 'Printed MRP in ₹. Empty = same as the sale price (no discount).'],
+  [
+    'image',
+    'An https:// link (copied into Zyppi storage on import), or a photo file name you select below (e.g. butter.jpg).',
+  ],
   ['active', 'yes / no. Empty = yes for new products.'],
 ];
+
+/** Photo links copied at the same time. */
+const IMAGE_CONCURRENCY = 5;
 
 @Component({
   selector: 'z-import-page',
@@ -95,11 +112,34 @@ const COLUMN_HELP: [string, string][] = [
 export class ImportPage {
   private readonly api = inject(CatalogApi);
   private readonly categories = this.api.watchCategories();
+  private readonly products = this.api.watchProducts();
 
   readonly step = signal<Step>(0);
   readonly fileName = signal<string | null>(null);
   readonly images = signal<File[]>([]);
-  readonly rows = signal<ParsedRow[]>([]);
+  private readonly sheetRaw = signal<Record<string, unknown>[]>([]);
+  readonly createMissing = signal(true);
+  readonly copyImages = signal(true);
+  readonly createdCategories = signal<string[]>([]);
+  readonly imageIssues = signal<Outcome[]>([]);
+  /** Re-checked whenever the file, photos, switches or live catalogue change. */
+  readonly rows = computed<ParsedRow[]>(() => {
+    const raw = this.sheetRaw();
+    if (!raw.length) return [];
+    return parseRows(
+      raw,
+      this.images().map((f) => f.name),
+      {
+        categories: this.categories.value() ?? [],
+        products: this.products.value() ?? [],
+        createMissingCategories: this.createMissing(),
+      },
+    );
+  });
+  /** Live categories and products must be loaded before the checks mean anything. */
+  readonly liveReady = computed(
+    () => this.categories.status() === 'ready' && this.products.status() === 'ready',
+  );
   readonly fileError = signal<string | null>(null);
   readonly onlyProblems = signal(false);
   readonly dragging = signal(false);
@@ -128,12 +168,47 @@ export class ImportPage {
       products: groups.size,
       ready: [...groups].filter((g) => !bad.has(g)).length,
       problemRows: rows.filter((r) => r.problems.length).length,
+      warningRows: rows.filter((r) => r.warnings.length).length,
       updates: [...groups].filter((g) => g.startsWith('id:')).length,
     };
   });
-  readonly visibleRows = computed(() =>
-    this.onlyProblems() ? this.rows().filter((r) => this.badGroups().has(r.group)) : this.rows(),
-  );
+  /** Categories the import will create: "Dairy", "Dairy › Milk Powder"… */
+  readonly newCategories = computed(() => {
+    const out = new Set<string>();
+    for (const r of this.rows()) {
+      if (!r.newCategory) continue;
+      const [top] = r.newCategory.split(' › ');
+      const topIsNew = !(this.categories.value() ?? []).some(
+        (c) => !c.parentId && c.name.trim().toLowerCase() === top.trim().toLowerCase(),
+      );
+      if (topIsNew) out.add(top);
+      out.add(r.newCategory);
+    }
+    return [...out];
+  });
+  /** Products per category › sub-category, for the review. */
+  readonly byPlace = computed(() => {
+    const m = new Map<string, { place: string; products: Set<string>; isNew: boolean }>();
+    for (const r of this.rows()) {
+      const k = r.place.toLowerCase();
+      const e = m.get(k) ?? { place: r.place || '—', products: new Set(), isNew: false };
+      e.products.add(r.group);
+      e.isNew ||= !!r.newCategory;
+      m.set(k, e);
+    }
+    return [...m.values()]
+      .map((e) => ({ place: e.place, count: e.products.size, isNew: e.isNew }))
+      .sort((a, b) => a.place.localeCompare(b.place));
+  });
+  /** Grouped by category, products kept together in sheet order. */
+  readonly visibleRows = computed(() => {
+    const list = this.onlyProblems()
+      ? this.rows().filter((r) => this.badGroups().has(r.group) || r.warnings.length)
+      : this.rows();
+    return [...list].sort(
+      (a, b) => a.place.localeCompare(b.place, undefined, { sensitivity: 'base' }) || a.row - b.row,
+    );
+  });
   readonly result = computed(() => {
     const o = this.outcomes();
     const products = (s: Outcome['status']) =>
@@ -163,22 +238,38 @@ export class ImportPage {
       [
         '',
         'amul-butter',
-        'Amul Butter',
+        'AMUL Butter',
         'Pasteurised salted butter',
         'Dairy',
-        'Butter & Cheese',
+        'Paneer, Butter & Cheese',
         '100 g',
+        52,
+        '',
         56,
         60,
-        'butter.jpg',
+        'https://example.com/amul-butter.jpg',
         'yes',
       ],
-      ['', 'amul-butter', '', '', '', '', '500 g', 275, 290, '', ''],
-      ['', '', 'Robusta Banana', '', 'Fresh Fruits & Vegetables', '', '6 pcs', 48, '', '', ''],
+      ['', 'amul-butter', '', '', '', '', '500 g', 265, '', 275, 290, '', ''],
+      [
+        '',
+        '',
+        'Robusta Banana',
+        '',
+        'Fresh Fruits & Vegetables',
+        'Fresh Fruits',
+        '6 pcs',
+        42,
+        '',
+        48,
+        '',
+        'banana.jpg',
+        '',
+      ],
     ];
     const sheet = XLSX.utils.aoa_to_sheet([[...TEMPLATE_COLUMNS], ...sample]);
     sheet['!cols'] = TEMPLATE_COLUMNS.map((c) => ({
-      wch: c === 'description' ? 32 : c === 'name' ? 24 : 14,
+      wch: c === 'description' ? 32 : c === 'name' || c === 'image' ? 24 : c.length > 12 ? 20 : 14,
     }));
     XLSX.utils.book_append_sheet(wb, sheet, 'Products');
 
@@ -225,15 +316,11 @@ export class ImportPage {
     const byName = new Map(this.images().map((f) => [f.name.toLowerCase(), f]));
     for (const f of picked) byName.set(f.name.toLowerCase(), f);
     this.images.set([...byName.values()]);
-    this.reparse();
   }
 
   clearImages(): void {
     this.images.set([]);
-    this.reparse();
   }
-
-  private sheetRaw: Record<string, unknown>[] = [];
 
   private async readSheet(file: File): Promise<void> {
     this.fileError.set(null);
@@ -267,35 +354,25 @@ export class ImportPage {
         this.fileError.set(`Missing column(s): ${missing.join(', ')}. Start from the template.`);
         return;
       }
-      this.sheetRaw = nonEmpty;
+      this.sheetRaw.set(nonEmpty);
       this.fileName.set(file.name);
-      this.reparse();
     } catch {
       this.fileError.set('Couldn’t read that file. Save it as .xlsx and try again.');
     }
   }
 
-  private reparse(): void {
-    if (!this.sheetRaw.length) return;
-    this.rows.set(
-      parseRows(
-        this.sheetRaw,
-        this.images().map((f) => f.name),
-      ),
-    );
-  }
-
   review(): void {
-    this.onlyProblems.set(this.summary().problemRows > 0);
+    this.onlyProblems.set(false);
     this.step.set(2);
   }
 
   startOver(): void {
-    this.sheetRaw = [];
-    this.rows.set([]);
+    this.sheetRaw.set([]);
     this.fileName.set(null);
     this.images.set([]);
     this.outcomes.set([]);
+    this.createdCategories.set([]);
+    this.imageIssues.set([]);
     this.fatal.set(null);
     this.step.set(1);
   }
@@ -318,34 +395,55 @@ export class ImportPage {
       }));
 
     try {
-      // 1) Photos referenced by file name → upload once each.
+      // 1) Photos: picked files are uploaded; https links are copied into
+      //    our Storage (when switched on). Each distinct one once.
+      const refs = good.map((r) => r.imageRef).filter((x): x is string => !!x);
+      const isLink = (x: string) => /^https:/i.test(x);
+      // File names match case-insensitively; link paths are case-sensitive.
+      const keyOf = (x: string) => (isLink(x) ? x : x.toLowerCase());
       const wanted = [
-        ...new Set(
-          good.map((r) => r.imageRef).filter((x): x is string => !!x && !/^https:/i.test(x)),
-        ),
+        ...new Map(
+          refs.filter((x) => !isLink(x) || this.copyImages()).map((x) => [keyOf(x), x]),
+        ).values(),
       ];
       const urls = new Map<string, string>();
-      for (const [i, name] of wanted.entries()) {
-        this.progressText.set(`Uploading photo ${i + 1} of ${wanted.length}…`);
-        const file = this.images().find((f) => f.name.toLowerCase() === name.toLowerCase())!;
-        urls.set(name.toLowerCase(), await this.api.uploadImage(file, 'products'));
-        this.progress.set(Math.round(((i + 1) / Math.max(wanted.length, 1)) * 30));
-      }
+      const imageErrors = new Map<string, string>();
+      let done = 0;
+      const copyOne = async (name: string) => {
+        try {
+          const blob = isLink(name)
+            ? await this.api.fetchImageFromUrl(name)
+            : this.images().find((f) => f.name.toLowerCase() === name.toLowerCase())!;
+          urls.set(keyOf(name), await this.api.uploadImage(blob, 'products'));
+        } catch (e) {
+          imageErrors.set(keyOf(name), (e as Error).message || 'Couldn’t process it');
+        }
+        done++;
+        this.progressText.set(`Copying photo ${done} of ${wanted.length}…`);
+        this.progress.set(Math.round((done / Math.max(wanted.length, 1)) * 40));
+      };
+      const queue = [...wanted];
+      await Promise.all(
+        Array.from({ length: Math.min(IMAGE_CONCURRENCY, queue.length) }, async () => {
+          for (let next = queue.shift(); next; next = queue.shift()) await copyOne(next);
+        }),
+      );
+      const imageFor = (ref: string | null): string | null => {
+        if (!ref) return null;
+        const k = keyOf(ref);
+        if (urls.has(k)) return urls.get(k)!;
+        return isLink(ref) && !this.copyImages() ? ref : null;
+      };
 
       // 2) Rows → callable, whole products per request.
       const chunks = chunkByGroup(good);
       for (const [i, chunk] of chunks.entries()) {
         this.progressText.set(`Saving products (batch ${i + 1} of ${chunks.length})…`);
         const res = await this.api.importProducts(
-          chunk.map((r) => ({
-            ...r.data,
-            imageUrl: r.imageRef
-              ? /^https:/i.test(r.imageRef)
-                ? r.imageRef
-                : (urls.get(r.imageRef.toLowerCase()) ?? null)
-              : null,
-          })),
+          chunk.map((r) => ({ ...r.data, imageUrl: imageFor(r.imageRef) })),
+          { createMissingCategories: this.createMissing() },
         );
+        this.createdCategories.update((l) => [...l, ...(res.createdCategories ?? [])]);
         const byRow = new Map(chunk.map((r) => [r.row, r]));
         for (const x of res.results) {
           const r = byRow.get(x.row)!;
@@ -355,8 +453,23 @@ export class ImportPage {
             status: x.status,
             message: x.message ?? '',
           });
+          const imgError = r.imageRef ? imageErrors.get(keyOf(r.imageRef)) : undefined;
+          if (imgError && x.status !== 'error') {
+            this.imageIssues.update((l) => [
+              ...l,
+              {
+                row: x.row,
+                name: this.rowName(r),
+                status: x.status,
+                message:
+                  x.status === 'updated'
+                    ? `Photo not changed. The image couldn’t be copied: ${imgError}`
+                    : `Imported without a photo. The image couldn’t be copied: ${imgError}`,
+              },
+            ]);
+          }
         }
-        this.progress.set(30 + Math.round(((i + 1) / chunks.length) * 70));
+        this.progress.set(40 + Math.round(((i + 1) / chunks.length) * 60));
       }
       this.progressText.set('Done');
     } catch (e) {
@@ -373,7 +486,7 @@ export class ImportPage {
     const XLSX = await import('xlsx');
     const failed = new Set(this.result().failed.map((f) => f.row));
     const messages = new Map(this.result().failed.map((f) => [f.row, f.message]));
-    const rows = this.sheetRaw
+    const rows = this.sheetRaw()
       .map((r, i) => ({ ...r, error: messages.get(i + 2) ?? '' }))
       .filter((_, i) => failed.has(i + 2));
     const wb = XLSX.utils.book_new();
