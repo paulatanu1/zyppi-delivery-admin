@@ -83,8 +83,8 @@
       <section class="z-card p-5">
         <h3 class="text-[16px] mb-1">Photos <span class="z-caption">(optional)</span></h3>
         <p class="z-caption mb-3">
-          Select the photos named in the <code>image</code> column. They’re shrunk to WebP before
-          upload.
+          Select the photos named in the <code>image</code> column. https:// links need nothing
+          here: they’re copied into Zyppi storage on import. Everything is shrunk to WebP.
         </p>
         <label class="drop">
           <input
@@ -137,8 +137,74 @@
         >
           {{ summary().problemRows }}
         </div>
+        @if (summary().warningRows) {
+          <div class="z-caption mt-1">{{ summary().warningRows }} with warnings</div>
+        }
       </div>
     </div>
+
+    @if (!liveReady()) {
+      <nz-alert
+        nzType="info"
+        nzShowIcon
+        class="block mb-4"
+        nzMessage="Loading your live categories and products to check against…"
+      />
+    }
+
+    <section class="z-card p-4 mb-4">
+      <div class="flex flex-col gap-3 md:flex-row md:gap-8">
+        <label class="flex items-center gap-3">
+          <nz-switch
+            [ngModel]="createMissing()"
+            (ngModelChange)="createMissing.set($event)"
+            aria-label="Create missing categories and sub-categories"
+          />
+          <span class="font-bold text-[13px]">Create missing categories &amp; sub-categories</span>
+        </label>
+        <label class="flex items-center gap-3">
+          <nz-switch
+            [ngModel]="copyImages()"
+            (ngModelChange)="copyImages.set($event)"
+            aria-label="Copy image links into Zyppi storage"
+          />
+          <span class="font-bold text-[13px]">Copy image links into Zyppi storage</span>
+        </label>
+      </div>
+      @if (newCategories().length) {
+        <div class="mt-3">
+          <div class="z-overline mb-2">
+            {{ createMissing() ? 'Will be created' : 'Missing (switch on to create)' }} ·
+            {{ newCategories().length }}
+          </div>
+          <div class="flex flex-wrap gap-1">
+            @for (c of newCategories(); track c) {
+              <nz-tag [nzColor]="createMissing() ? 'purple' : 'error'">New: {{ c }}</nz-tag>
+            }
+          </div>
+        </div>
+      }
+      <details class="mt-3">
+        <summary class="font-bold text-[13px] cursor-pointer">
+          Products per category ({{ byPlace().length }})
+        </summary>
+        <table class="w-full text-[13px] mt-2">
+          <tbody>
+            @for (p of byPlace(); track p.place) {
+              <tr class="border-b border-[var(--z-line)]">
+                <td class="py-1 pr-4">
+                  {{ p.place }}
+                  @if (p.isNew) {
+                    <nz-tag nzColor="purple">new</nz-tag>
+                  }
+                </td>
+                <td class="py-1 text-right">{{ p.count }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </details>
+    </section>
 
     @if (summary().problemRows) {
       <nz-alert
@@ -155,22 +221,24 @@
         <nz-switch
           [ngModel]="onlyProblems()"
           (ngModelChange)="onlyProblems.set($event)"
-          aria-label="Only rows with problems"
+          aria-label="Only rows with problems or warnings"
         />
-        <span class="font-bold text-[13px]">Only rows with problems</span>
+        <span class="font-bold text-[13px]">Only rows with problems or warnings</span>
       </div>
       <nz-table
         #t
         [nzData]="visibleRows()"
         [nzPageSize]="50"
         nzSize="small"
-        [nzScroll]="{ x: '820px' }"
+        [nzScroll]="{ x: '980px' }"
       >
         <thead>
           <tr>
             <th nzWidth="64px">Row</th>
+            <th nzWidth="56px">Photo</th>
             <th>Product</th>
             <th>Size</th>
+            <th>Cost</th>
             <th>Price</th>
             <th>MRP</th>
             <th>Check</th>
@@ -181,15 +249,32 @@
             <tr>
               <td class="z-caption">{{ r.row }}</td>
               <td>
+                @if (r.imageRef && r.imageRef.startsWith('https://')) {
+                  <img
+                    [src]="r.imageRef"
+                    alt=""
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    class="w-10 h-10 object-contain rounded bg-[var(--z-surface-2)]"
+                  />
+                } @else if (r.imageRef) {
+                  <span class="z-caption">{{ r.imageRef }}</span>
+                }
+              </td>
+              <td>
                 <div class="font-bold">{{ rowName(r) }}</div>
                 <div class="z-caption">
                   @if (r.data.productId) {
                     <nz-tag nzColor="blue">update</nz-tag>
                   }
+                  @if (r.newCategory && r.data.category) {
+                    <nz-tag nzColor="purple">new category</nz-tag>
+                  }
                   {{ r.data.category }}{{ r.data.subcategory ? ' › ' + r.data.subcategory : '' }}
                 </div>
               </td>
               <td>{{ r.data.variant }}</td>
+              <td>{{ r.data.costPaise ?? null | rupees }}</td>
               <td>{{ r.data.pricePaise ?? null | rupees }}</td>
               <td>{{ r.data.mrpPaise ?? r.data.pricePaise | rupees }}</td>
               <td>
@@ -199,8 +284,11 @@
                   }
                 } @else if (badGroups().has(r.group)) {
                   <span class="z-caption">Skipped with its product</span>
-                } @else {
+                } @else if (!r.warnings.length) {
                   <nz-tag nzColor="success">OK</nz-tag>
+                }
+                @for (w of r.warnings; track w) {
+                  <div class="text-[12px] text-[var(--z-warn)]">{{ w }}</div>
                 }
               </td>
             </tr>
@@ -210,7 +298,12 @@
     </div>
     <div class="flex justify-between mt-4">
       <button nz-button (click)="startOver()">Choose another file</button>
-      <button nz-button nzType="primary" [disabled]="!summary().ready" (click)="runImport()">
+      <button
+        nz-button
+        nzType="primary"
+        [disabled]="!summary().ready || !liveReady()"
+        (click)="runImport()"
+      >
         Import {{ summary().ready }} product{{ summary().ready === 1 ? '' : 's' }}
       </button>
     </div>
@@ -231,6 +324,49 @@
             >{{ result().failed.length }} rows not imported</nz-tag
           >
         </div>
+        @if (createdCategories().length) {
+          <div class="mt-4">
+            <div class="z-overline mb-2">Categories created · {{ createdCategories().length }}</div>
+            <div class="flex flex-wrap gap-1">
+              @for (c of createdCategories(); track c) {
+                <nz-tag nzColor="purple">{{ c }}</nz-tag>
+              }
+            </div>
+          </div>
+        }
+        @if (imageIssues().length) {
+          <nz-alert
+            nzType="warning"
+            nzShowIcon
+            class="block mt-4"
+            [nzMessage]="imageIssues().length + ' photo(s) couldn’t be copied'"
+            nzDescription="Those products were saved without the new photo. Add it in the product editor."
+          />
+          <nz-table
+            #im
+            [nzData]="imageIssues()"
+            [nzPageSize]="20"
+            nzSize="small"
+            class="block mt-2"
+          >
+            <thead>
+              <tr>
+                <th nzWidth="64px">Row</th>
+                <th>Product</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (x of im.data; track x.row) {
+                <tr>
+                  <td class="z-caption">{{ x.row }}</td>
+                  <td class="font-bold">{{ x.name }}</td>
+                  <td class="text-[12px]">{{ x.message }}</td>
+                </tr>
+              }
+            </tbody>
+          </nz-table>
+        }
         @if (fatal(); as f) {
           <nz-alert
             nzType="error"

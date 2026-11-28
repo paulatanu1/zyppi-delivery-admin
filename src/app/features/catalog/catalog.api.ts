@@ -2,6 +2,8 @@ import { Injectable, inject } from '@angular/core';
 import {
   Timestamp,
   collection,
+  doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -60,12 +62,16 @@ export interface ImportRow {
   mrpPaise?: number | null;
   imageUrl?: string | null;
   active?: boolean | null;
+  /** Purchase price; stored staff-only in productCosts. */
+  costPaise?: number | null;
 }
 
 export interface ImportResult {
   created: number;
   updated: number;
   failedRows: number;
+  /** "Dairy", "Dairy › Milk Powder"… made by this request. */
+  createdCategories?: string[];
   results: {
     row: number;
     status: 'created' | 'updated' | 'error';
@@ -190,8 +196,30 @@ export class CatalogApi {
     return this.callables.call('adminReorderCategories', { parentId, ids });
   }
 
-  importProducts(rows: ImportRow[]): Promise<ImportResult> {
-    return this.callables.call('adminImportProducts', { rows });
+  importProducts(
+    rows: ImportRow[],
+    options: { createMissingCategories?: boolean } = {},
+  ): Promise<ImportResult> {
+    return this.callables.call('adminImportProducts', {
+      rows,
+      createMissingCategories: options.createMissingCategories === true,
+    });
+  }
+
+  /** Bulk import: fetches an https photo link server-side (shop CDNs block browsers). */
+  async fetchImageFromUrl(url: string): Promise<Blob> {
+    const res = await this.callables.call<{ url: string }, { contentType: string; data: string }>(
+      'adminImportImage',
+      { url },
+    );
+    const bytes = Uint8Array.from(atob(res.data), (c) => c.charCodeAt(0));
+    return new Blob([bytes], { type: res.contentType });
+  }
+
+  /** Purchase prices by variant id (from the bulk import); {} when none. */
+  async productCosts(productId: string): Promise<Record<string, number>> {
+    const snap = await getDoc(doc(this.db, 'productCosts', productId));
+    return (snap.get('variants') as Record<string, number> | undefined) ?? {};
   }
 
   adjustStock(items: StockChange[], reason: StockReason, note = ''): Promise<{ updated: number }> {
