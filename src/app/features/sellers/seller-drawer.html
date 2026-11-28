@@ -506,7 +506,7 @@
       <input
         nz-input
         maxlength="300"
-        [placeholder]="money() === 'fee' ? 'UTR / receipt no.' : 'Reason'"
+        [placeholder]="money() === 'fee' ? 'UTR / receipt no. (optional)' : 'Reason'"
         [attr.aria-label]="money() === 'fee' ? 'Reference' : 'Reason'"
         [ngModel]="moneyText()"
         (ngModelChange)="moneyText.set($event)"
