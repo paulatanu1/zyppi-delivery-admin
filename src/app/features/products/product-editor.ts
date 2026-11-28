@@ -98,6 +98,8 @@ export class ProductEditor {
   readonly imageUrl = signal<string | null>(null);
   readonly isActive = signal(true);
   readonly variants = signal<VariantDraft[]>([blankVariant()]);
+  /** Purchase prices by variant id (bulk import; read-only here). */
+  readonly costs = signal<Record<string, number>>({});
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
   readonly submitted = signal(false);
@@ -156,7 +158,17 @@ export class ProductEditor {
         this.imageUrl.set(null);
         this.isActive.set(true);
         this.variants.set([blankVariant()]);
+        this.costs.set({});
       } else if (p) {
+        this.costs.set({});
+        const id = p.id;
+        this.api
+          .productCosts(id)
+          .then((c) => {
+            const now = this.product();
+            if (now && now !== 'new' && now.id === id) this.costs.set(c);
+          })
+          .catch(() => undefined);
         this.name.set(p.name);
         this.brand.set(p.brand ?? '');
         this.description.set(p.description);
