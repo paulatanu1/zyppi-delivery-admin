@@ -19,6 +19,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzSelectModule } from 'ng-zorro-antd/select';
 import { NzSwitchModule } from 'ng-zorro-antd/switch';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
+import { Confirm } from '../../shared/ui/confirm';
 import { CatalogApi } from '../catalog/catalog.api';
 import { Category, Product, discountPercent } from '../catalog/catalog.models';
 import { barcodeProblem, barcodeValue, printedGtin } from '../catalog/barcode';
@@ -84,6 +85,7 @@ const blankVariant = (): VariantDraft => ({
 export class ProductEditor {
   private readonly api = inject(CatalogApi);
   private readonly toast = inject(NzMessageService);
+  private readonly confirm = inject(Confirm);
 
   /** null = closed; 'new' = create; a product = edit. */
   readonly product = input<Product | 'new' | null>(null);
@@ -101,6 +103,7 @@ export class ProductEditor {
   /** Purchase prices by variant id (bulk import; read-only here). */
   readonly costs = signal<Record<string, number>>({});
   readonly saving = signal(false);
+  readonly deleting = signal(false);
   readonly error = signal<string | null>(null);
   readonly submitted = signal(false);
 
@@ -242,6 +245,31 @@ export class ProductEditor {
       this.error.set((e as Error).message);
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  /** Hard delete; the server refuses while stock or seller listings remain. */
+  async remove(): Promise<void> {
+    const p = this.product();
+    if (!p || p === 'new') return;
+    const ok = await this.confirm.ask({
+      title: `Delete “${p.name}”?`,
+      content:
+        'It is removed from the catalog for good. Products with stock or seller listings can’t be deleted; hide them instead (turn off “Show in the app”).',
+      okText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    this.deleting.set(true);
+    this.error.set(null);
+    try {
+      await this.api.deleteProduct(p.id);
+      this.toast.success('Product deleted');
+      this.closed.emit();
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.deleting.set(false);
     }
   }
 }

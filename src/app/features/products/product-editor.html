@@ -200,9 +200,28 @@
     </div>
   </ng-container>
   <ng-template #footer>
-    <div class="flex justify-end gap-2">
+    <div class="flex items-center gap-2">
+      @if (!isNew()) {
+        <button
+          nz-button
+          nzDanger
+          nzType="text"
+          [nzLoading]="deleting()"
+          [disabled]="saving()"
+          (click)="remove()"
+        >
+          <span nz-icon nzType="delete"></span>Delete
+        </button>
+      }
+      <span class="flex-1"></span>
       <button nz-button (click)="closed.emit()">Cancel</button>
-      <button nz-button nzType="primary" [nzLoading]="saving()" (click)="save()">
+      <button
+        nz-button
+        nzType="primary"
+        [nzLoading]="saving()"
+        [disabled]="deleting()"
+        (click)="save()"
+      >
         {{ isNew() ? 'Create product' : 'Save changes' }}
       </button>
     </div>
