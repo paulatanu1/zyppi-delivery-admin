@@ -24,7 +24,9 @@ import { ImagePicker } from '../catalog/image-picker';
 import { fromLocalInput, toLocalInput } from '../home/home.models';
 import { SettingsApi } from '../settings/settings.api';
 import { Audience, NotificationsApi } from './notifications.api';
+import { PRESETS, Preset, findPreset } from './notification-presets';
 import {
+  AUDIENCE_MODES,
   BEHAVIOURS,
   Campaign,
   CampaignDraft,
@@ -95,6 +97,7 @@ export class NotificationsPage {
   readonly viewing = signal<Campaign | null>(null);
 
   readonly langs = LANGS;
+  readonly audienceModes = AUDIENCE_MODES;
   readonly behaviours = BEHAVIOURS.map((b) => ({ label: b.label, value: b.value }));
   readonly statusLabels = STATUS;
   readonly linkOptions: { label: string; value: LinkType }[] = [
@@ -117,9 +120,15 @@ export class NotificationsPage {
       .filter((p) => p.isActive)
       .map((p) => ({ label: p.name, value: p.id })),
   );
-  readonly templateOptions = computed(() =>
-    (this.templates.value() ?? []).map((t) => ({ label: t.name, value: t.id })),
-  );
+  readonly presets = PRESETS;
+  readonly templateOptions = computed(() => [
+    ...(this.templates.value() ?? []).map((t) => ({
+      label: t.name,
+      value: t.id,
+      groupLabel: 'Your templates',
+    })),
+    ...PRESETS.map((t) => ({ label: t.name, value: t.id, groupLabel: 'Ready-made' })),
+  ]);
   readonly unit = computed(() => {
     const b = this.draft()?.segment.behaviour;
     return BEHAVIOURS.find((x) => x.value === b)?.unit ?? null;
@@ -177,10 +186,12 @@ export class NotificationsPage {
 
   // ---- composer ----
 
-  openNew(from?: Template): void {
+  openNew(from?: Template | Preset): void {
     this.reset();
     this.editingCampaign.set(null);
-    this.draft.set(from ? toDraft(from) : blankDraft());
+    const d = from ? toDraft(from) : blankDraft();
+    const seg = from && 'segment' in from ? from.segment : undefined;
+    this.draft.set(seg ? { ...d, segment: { ...d.segment, ...seg } } : d);
   }
 
   open(c: Campaign): void {
@@ -234,9 +245,12 @@ export class NotificationsPage {
   }
 
   useTemplate(id: string | null): void {
-    const t = (this.templates.value() ?? []).find((x) => x.id === id);
+    const preset = findPreset(id);
+    const t = preset ?? (this.templates.value() ?? []).find((x) => x.id === id);
     if (!t) return;
     this.draft.update((d) => (d ? { ...d, copy: toDraft(t).copy, name: d.name || t.name } : d));
+    // Ready-made ones also suggest who to send to (e.g. "We miss you" → no order for 14+ days).
+    if (preset?.segment) this.patchSegment(preset.segment);
   }
 
   async countAudience(): Promise<void> {
@@ -286,7 +300,9 @@ export class NotificationsPage {
     const n = audience?.count ?? 0;
     if (n === 0) {
       this.error.set(
-        'Nobody matches this audience yet. Widen it, or check that customers allow offers.',
+        d.segment.audience === 'everyone'
+          ? 'Nobody matches this audience yet. Widen the area, language or order filters.'
+          : 'Nobody matches this audience yet. Few customers allow offers — choose “Everyone” to reach all customers.',
       );
       return;
     }

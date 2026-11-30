@@ -75,7 +75,29 @@
       }
     </nz-tab>
 
-    <nz-tab [nzTitle]="'Templates · ' + (templates.value()?.length ?? 0)">
+    <nz-tab [nzTitle]="'Templates · ' + ((templates.value()?.length ?? 0) + presets.length)">
+      <h3 class="font-bold text-[13px] mt-0 mb-1">Ready-made</h3>
+      <p class="z-caption mt-0 mb-3">
+        English, Hindi and Bengali text. Edit offers and numbers to match what you’re running.
+      </p>
+      <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 list-none p-0 m-0 mb-6">
+        @for (t of presets; track t.id) {
+          <li class="z-card p-4 flex flex-col gap-2">
+            <span class="flex items-center gap-2">
+              <span class="font-bold flex-1">{{ t.name }}</span>
+              <nz-tag>{{ t.category }}</nz-tag>
+            </span>
+            <span class="text-[13px]">{{ t.copy.title }}</span>
+            <span class="z-caption line-clamp-2">{{ t.copy.body }}</span>
+            <span class="z-caption">English · हिन्दी · বাংলা</span>
+            <div class="flex gap-2 mt-auto pt-2">
+              <button nz-button nzSize="small" nzType="primary" (click)="openNew(t)">Use</button>
+            </div>
+          </li>
+        }
+      </ul>
+
+      <h3 class="font-bold text-[13px] mt-0 mb-3">Your templates</h3>
       @if (!templates.value()?.length) {
         <div class="z-card py-10 text-center">
           <p class="font-bold">No templates yet</p>
@@ -133,16 +155,15 @@
                 (ngModelChange)="patch({ name: $event })"
               />
             </div>
-            @if (templateOptions().length) {
-              <nz-select
-                nzAllowClear
-                nzPlaceHolder="Start from a template"
-                aria-label="Start from a template"
-                [nzOptions]="templateOptions()"
-                [ngModel]="null"
-                (ngModelChange)="useTemplate($event)"
-              />
-            }
+            <nz-select
+              nzAllowClear
+              nzShowSearch
+              nzPlaceHolder="Start from a template"
+              aria-label="Start from a template"
+              [nzOptions]="templateOptions()"
+              [ngModel]="null"
+              (ngModelChange)="useTemplate($event)"
+            />
           </div>
 
           <section class="flex flex-col gap-3" aria-labelledby="n-copy">
@@ -244,6 +265,19 @@
 
           <fieldset class="flex flex-col gap-3 border-0 p-0 m-0">
             <legend class="font-bold text-[13px] mb-2">Who gets it</legend>
+            <nz-segmented
+              aria-label="Audience"
+              [nzOptions]="audienceModes"
+              [ngModel]="d.segment.audience"
+              (ngModelChange)="patchSegment({ audience: $event })"
+            />
+            <small class="z-caption -mt-1">
+              @if (d.segment.audience === 'everyone') {
+                Every customer with the app, including those who didn’t turn on offer notifications.
+              } @else {
+                Only customers who turned on offer notifications in the app.
+              }
+            </small>
             <div class="grid gap-3 sm:grid-cols-2">
               <nz-select
                 nzMode="multiple"

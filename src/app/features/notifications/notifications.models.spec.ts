@@ -29,10 +29,22 @@ describe('campaignPayload', () => {
 
   it('turns rupees into paise for "spent at least"', () => {
     expect(
-      segmentPayload({ serviceAreaIds: [], langs: [], behaviour: 'min_spent', value: 499.5 }).value,
+      segmentPayload({
+        audience: 'opted_in',
+        serviceAreaIds: [],
+        langs: [],
+        behaviour: 'min_spent',
+        value: 499.5,
+      }).value,
     ).toBe(49950);
     expect(
-      segmentPayload({ serviceAreaIds: [], langs: [], behaviour: 'any', value: 9 }).value,
+      segmentPayload({
+        audience: 'opted_in',
+        serviceAreaIds: [],
+        langs: [],
+        behaviour: 'any',
+        value: 9,
+      }).value,
     ).toBeNull();
   });
 });
@@ -56,6 +68,13 @@ describe('toCampaign / toDraft', () => {
     expect(d.copy.bn.title).toBe('ধন্যবাদ');
     expect(d.copy.pa).toEqual({ title: '', body: '' });
     expect(campaignPayload(d).segment.value).toBe(200000);
+    expect(d.segment.audience).toBe('opted_in');
+  });
+
+  it('keeps the "everyone" audience through save and load', () => {
+    const c = toCampaign('c2', { segment: { audience: 'everyone', behaviour: 'any' } });
+    expect(c.segment.audience).toBe('everyone');
+    expect(campaignPayload(toDraft(c)).segment.audience).toBe('everyone');
   });
 });
 
@@ -66,7 +85,13 @@ describe('draftProblems', () => {
     d.copy.pa = { title: 'ਸਿਰਫ਼ ਸਿਰਲੇਖ', body: '' };
     d.linkType = 'url';
     d.linkTarget = 'http://x';
-    d.segment = { serviceAreaIds: [], langs: [], behaviour: 'inactive_days', value: null };
+    d.segment = {
+      audience: 'opted_in',
+      serviceAreaIds: [],
+      langs: [],
+      behaviour: 'inactive_days',
+      value: null,
+    };
     expect(draftProblems(d)).toEqual([
       'Punjabi: message 2–240 characters.',
       'The link must start with https://',
@@ -80,13 +105,22 @@ describe('describeSegment / openRate', () => {
     const name = (id: string) => (id === 'a1' ? 'Purulia' : '?');
     expect(
       describeSegment(
-        { serviceAreaIds: ['a1'], langs: ['hi'], behaviour: 'inactive_days', value: 30 },
+        {
+          audience: 'opted_in',
+          serviceAreaIds: ['a1'],
+          langs: ['hi'],
+          behaviour: 'inactive_days',
+          value: 30,
+        },
         name,
       ),
-    ).toBe('Purulia · Hindi · No order for 30+ days');
+    ).toBe('Allow offers · Purulia · Hindi · No order for 30+ days');
     expect(
-      describeSegment({ serviceAreaIds: [], langs: [], behaviour: 'min_spent', value: 500 }, name),
-    ).toBe('All areas · Spent at least ₹500');
+      describeSegment(
+        { audience: 'everyone', serviceAreaIds: [], langs: [], behaviour: 'min_spent', value: 500 },
+        name,
+      ),
+    ).toBe('Everyone · All areas · Spent at least ₹500');
   });
 
   it('is empty before sending', () => {

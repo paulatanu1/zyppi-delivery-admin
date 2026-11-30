@@ -7,6 +7,8 @@ export type OtherLang = Exclude<Lang, 'en'>;
 export type LinkType = 'none' | 'product' | 'category' | 'coupon' | 'url';
 export type Behaviour =
   'any' | 'never_ordered' | 'ordered_within_days' | 'inactive_days' | 'min_orders' | 'min_spent';
+/** "opted_in" = only customers who allow offers; "everyone" = every customer with the app. */
+export type AudienceMode = 'opted_in' | 'everyone';
 export type CampaignStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled';
 
 export const LANGS: { value: Lang; label: string }[] = [
@@ -16,8 +18,13 @@ export const LANGS: { value: Lang; label: string }[] = [
   { value: 'pa', label: 'ਪੰਜਾਬੀ' },
 ];
 
+export const AUDIENCE_MODES: { value: AudienceMode; label: string }[] = [
+  { value: 'opted_in', label: 'Allow offers' },
+  { value: 'everyone', label: 'Everyone' },
+];
+
 export const BEHAVIOURS: { value: Behaviour; label: string; unit: string | null }[] = [
-  { value: 'any', label: 'Everyone who allows offers', unit: null },
+  { value: 'any', label: 'Any order history', unit: null },
   { value: 'never_ordered', label: 'Never ordered', unit: null },
   { value: 'ordered_within_days', label: 'Ordered in the last N days', unit: 'days' },
   { value: 'inactive_days', label: 'No order for N+ days', unit: 'days' },
@@ -40,6 +47,7 @@ export interface Copy {
 }
 
 export interface Segment {
+  audience: AudienceMode;
   serviceAreaIds: string[];
   langs: Lang[];
   behaviour: Behaviour;
@@ -92,6 +100,7 @@ export function toSegment(v: unknown): Segment {
   const behaviour = BEHAVIOURS.find((b) => b.value === r['behaviour'])?.value ?? 'any';
   const raw = typeof r['value'] === 'number' ? r['value'] : null;
   return {
+    audience: r['audience'] === 'everyone' ? 'everyone' : 'opted_in',
     serviceAreaIds: Array.isArray(r['serviceAreaIds']) ? (r['serviceAreaIds'] as string[]) : [],
     langs: Array.isArray(r['langs']) ? (r['langs'] as Lang[]) : [],
     behaviour,
@@ -155,7 +164,7 @@ export const blankDraft = (): CampaignDraft => ({
   imageUrl: null,
   linkType: 'none',
   linkTarget: null,
-  segment: { serviceAreaIds: [], langs: [], behaviour: 'any', value: null },
+  segment: { audience: 'opted_in', serviceAreaIds: [], langs: [], behaviour: 'any', value: null },
 });
 
 export function toDraft(c: Campaign | Template, copyOnly = false): CampaignDraft {
@@ -190,6 +199,7 @@ const filled = (c: Copy) => c.title.trim() !== '' || c.body.trim() !== '';
 export function segmentPayload(seg: Segment) {
   const unit = BEHAVIOURS.find((b) => b.value === seg.behaviour)?.unit ?? null;
   return {
+    audience: seg.audience,
     serviceAreaIds: seg.serviceAreaIds,
     langs: seg.langs,
     behaviour: seg.behaviour,
@@ -255,9 +265,10 @@ export function draftProblems(d: CampaignDraft): string[] {
   return out;
 }
 
-/** "Purulia · Hindi, Bengali · No order for 30+ days". */
+/** "Allow offers · Purulia · Hindi, Bengali · No order for 30+ days". */
 export function describeSegment(seg: Segment, areaName: (id: string) => string): string {
   const parts: string[] = [];
+  parts.push(seg.audience === 'everyone' ? 'Everyone' : 'Allow offers');
   parts.push(seg.serviceAreaIds.length ? seg.serviceAreaIds.map(areaName).join(', ') : 'All areas');
   if (seg.langs.length) parts.push(seg.langs.map((l) => LANG_NAME[l]).join(', '));
   const b = BEHAVIOURS.find((x) => x.value === seg.behaviour)!;
