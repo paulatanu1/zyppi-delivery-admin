@@ -16,7 +16,15 @@ import { Callables } from '../../core/firebase/callable';
 import { FIRESTORE, STORAGE } from '../../core/firebase/firebase';
 import { Live, liveQuery } from '../../core/firebase/live';
 import { compressImage } from '../../shared/util/image';
-import { Category, Product, StockRow, Store, toCategory, toProduct } from './catalog.models';
+import {
+  Category,
+  Product,
+  StockRow,
+  Store,
+  outsideSeller,
+  toCategory,
+  toProduct,
+} from './catalog.models';
 
 export type ImageFolder = 'products' | 'categories' | 'banners' | 'notifications';
 
@@ -132,6 +140,7 @@ export class CatalogApi {
         name: (d.get('name') as string) ?? d.id,
         serviceAreaId: (d.get('serviceAreaId') as string) ?? '',
         isActive: d.get('isActive') === true,
+        sellerId: outsideSeller(d.get('sellerId')),
       })),
     );
   }
@@ -148,6 +157,7 @@ export class CatalogApi {
         next(
           s.docs.map((d) => ({
             storeId,
+            sellerId: outsideSeller(d.get('sellerId')),
             variantId: (d.get('variantId') as string) ?? '',
             productId: (d.get('productId') as string) ?? '',
             quantity: Number(d.get('quantity')) || 0,
