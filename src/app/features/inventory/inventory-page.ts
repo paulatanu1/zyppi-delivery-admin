@@ -32,7 +32,7 @@ import {
   StockChange,
   StockReason,
 } from '../catalog/catalog.api';
-import { LOW_STOCK, StockRow } from '../catalog/catalog.models';
+import { LOW_STOCK, StockRow, ownStock } from '../catalog/catalog.models';
 import { shortOrderId } from '../orders/orders.models';
 
 interface Line {
@@ -133,13 +133,14 @@ export class InventoryPage {
 
   readonly storeOptions = computed(() =>
     (this.stores.value() ?? []).map((s) => ({
-      label: s.isActive ? s.name : `${s.name} (inactive)`,
+      label: `${s.name}${s.sellerId ? ' (seller shop)' : ''}${s.isActive ? '' : ' (inactive)'}`,
       value: s.id,
     })),
   );
 
   readonly lines = computed<Line[]>(() => {
-    const qty = new Map((this.stock() ?? []).map((r) => [r.variantId, r.quantity]));
+    const store = (this.stores.value() ?? []).find((s) => s.id === this.storeId());
+    const qty = new Map(ownStock(this.stock() ?? [], store).map((r) => [r.variantId, r.quantity]));
     return (this.products.value() ?? []).flatMap((p) =>
       p.variants.map((v) => ({
         productId: p.id,
@@ -180,11 +181,15 @@ export class InventoryPage {
   });
 
   constructor() {
-    // Default to the first active store.
+    // Default to the first active dark store, not a seller's shop.
     effect(() => {
       const stores = this.stores.value();
       if (!this.storeId() && stores?.length) {
-        this.storeId.set((stores.find((s) => s.isActive) ?? stores[0]).id);
+        const first =
+          stores.find((s) => s.isActive && !s.sellerId) ??
+          stores.find((s) => s.isActive) ??
+          stores[0];
+        this.storeId.set(first.id);
       }
     });
     let stop: (() => void) | null = null;

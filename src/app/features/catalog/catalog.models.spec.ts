@@ -4,6 +4,7 @@ import {
   categoryPath,
   cssToArgb,
   discountPercent,
+  ownStock,
   rupeesToPaise,
   toProduct,
 } from './catalog.models';
@@ -73,5 +74,28 @@ describe('helpers', () => {
     });
     expect(p.brand).toBe('Ferrero');
     expect(p.variants.map((v) => v.gtin)).toEqual(['03017620422003', null]);
+  });
+});
+
+describe('ownStock', () => {
+  const store = (sellerId: string | null) => ({
+    id: 's',
+    name: 'S',
+    serviceAreaId: 'a',
+    isActive: true,
+    sellerId,
+  });
+  const row = (sellerId: string | null, quantity: number) => ({
+    storeId: 's',
+    sellerId,
+    productId: 'p',
+    variantId: 'v',
+    quantity,
+  });
+  const rows = [row(null, 20), row('shop1', 10)];
+
+  it("shows a seller shop its seller's stock and a dark store Zyppi's", () => {
+    expect(ownStock(rows, store('shop1')).map((r) => r.quantity)).toEqual([10]);
+    expect(ownStock(rows, store(null)).map((r) => r.quantity)).toEqual([20]);
   });
 });

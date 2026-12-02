@@ -38,13 +38,30 @@ export interface Store {
   name: string;
   serviceAreaId: string;
   isActive: boolean;
+  /** The seller whose shop this is; null for a Zyppi dark store. */
+  sellerId: string | null;
 }
 
 export interface StockRow {
   storeId: string;
+  /** Whose stock the row is; null for Zyppi's own. */
+  sellerId: string | null;
   variantId: string;
   productId: string;
   quantity: number;
+}
+
+/** A seller id as stored on stores and stock rows; Zyppi's own is null. */
+export const outsideSeller = (v: unknown): string | null =>
+  typeof v === 'string' && v && v !== 'zyppi' ? v : null;
+
+/**
+ * The rows a store sells from: a seller's shop holds that seller's stock, a
+ * dark store Zyppi's. One store can hold both kinds for the same variant,
+ * so they must not be mixed.
+ */
+export function ownStock(rows: StockRow[], store: Store | undefined): StockRow[] {
+  return rows.filter((r) => r.sellerId === (store?.sellerId ?? null));
 }
 
 /** Below this many units a row shows as low stock. */
