@@ -198,6 +198,10 @@ export class CatalogApi {
     return this.callables.call('adminSaveCategory', c);
   }
 
+  deleteProduct(id: string): Promise<unknown> {
+    return this.callables.call('adminDeleteProduct', { id });
+  }
+
   deleteCategory(id: string): Promise<unknown> {
     return this.callables.call('adminDeleteCategory', { id });
   }
