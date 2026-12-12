@@ -1,4 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
+import { OrderFlags, toOrderFlags } from '../dispatch/dispatch.models';
 
 /** Matches zyppi-APP functions/src/admin/orders.ts. */
 export type OrderStatus = 'placed' | 'packed' | 'out_for_delivery' | 'delivered' | 'cancelled';
@@ -86,11 +87,15 @@ export interface Order {
   replacementOf: string | null;
   /** Units returned per item line (adminReturnSellerItem). */
   returns: Record<string, number>;
+  /** arrivedFar / needsReview / staleStep (dispatch.models.ts). */
+  flags: OrderFlags;
 }
 
 export interface OrderEvent {
   id: string;
   status: OrderStatus;
+  /** Ops-only events have a type instead of a status (e.g. stale_step). */
+  type: string | null;
   createdAt: Timestamp | null;
   by: string | null;
   note: string | null;
@@ -182,7 +187,14 @@ export function toOrder(id: string, d: Record<string, unknown>): Order {
         num(v),
       ]),
     ),
+    flags: toOrderFlags(d),
   };
+}
+
+/** Timeline label: the status, or what an ops-only event (no status) was. */
+export function orderEventLabel(e: Pick<OrderEvent, 'status' | 'type'>): string {
+  if (e.type === 'stale_step') return 'Rider’s offline step expired';
+  return STATUS_META[e.status]?.label ?? e.status ?? e.type ?? 'Update';
 }
 
 /** Google Maps directions to the drop point (rider navigates on their phone). */

@@ -163,6 +163,70 @@
             </div>
           }
 
+          @if (
+            canSeeSelfies() &&
+            (r.status === 'approved' || r.status === 'suspended' || selfies().length)
+          ) {
+            <div class="section">
+              <div class="z-overline mb-2">Go-online selfies · last 5</div>
+              @if (selfieCleared(r)) {
+                <nz-alert
+                  nzType="success"
+                  nzShowIcon
+                  class="block mb-2"
+                  [nzMessage]="'Selfie review cleared until ' + (r.selfieClearedUntil | when)"
+                />
+              }
+              <nz-image-group>
+                <div class="docs">
+                  @for (c of selfies(); track c.id) {
+                    <figure class="doc m-0">
+                      @if (c.url) {
+                        <img nz-image [nzSrc]="c.url" alt="Go-online selfie" />
+                      } @else {
+                        <div class="grid place-items-center h-[120px] z-caption">Can’t load</div>
+                      }
+                      <figcaption class="px-2 py-1 text-[12px] flex flex-col gap-1">
+                        <span class="flex flex-wrap gap-1">
+                          <nz-tag [nzColor]="c.passed ? 'green' : 'red'">{{
+                            verdictLabels[c.verdict] ?? c.verdict
+                          }}</nz-tag>
+                          @if (c.review) {
+                            <nz-tag nzColor="gold">Liveness only</nz-tag>
+                          }
+                        </span>
+                        <span class="z-caption"
+                          >{{
+                            c.score === null
+                              ? 'No match score'
+                              : 'Match ' + (c.score * 100).toFixed(0) + '%'
+                          }}
+                          · {{ c.at | when }}</span
+                        >
+                      </figcaption>
+                    </figure>
+                  } @empty {
+                    <p class="z-muted">No selfie checks yet.</p>
+                  }
+                </div>
+              </nz-image-group>
+              @if (canSeeSelfies()) {
+                <button
+                  nz-button
+                  class="mt-3"
+                  [nzLoading]="clearingSelfie()"
+                  (click)="clearSelfieReview()"
+                >
+                  <span nz-icon nzType="check-circle"></span>Clear selfie review
+                </button>
+                <div class="z-caption mt-1">
+                  Lets the rider go online with a liveness-only selfie for 7 days, after you’ve
+                  checked the photos.
+                </div>
+              }
+            </div>
+          }
+
           <div class="section">
             <div class="z-overline mb-2">History</div>
             <ul class="list-none p-0 m-0 flex flex-col gap-1">

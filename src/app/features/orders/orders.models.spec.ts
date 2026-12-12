@@ -4,6 +4,7 @@ import {
   isOnline,
   navigateUrl,
   onlineRefundable,
+  orderEventLabel,
   shortOrderId,
   toOrder,
 } from './orders.models';
@@ -90,5 +91,15 @@ describe('wallet-paid orders', () => {
       expect(onlineRefundable(o)).toBe(0);
     }
     expect(toOrder('o2', { ...base, replacementOf: 'o1' }).replacementOf).toBe('o1');
+  });
+
+  it('labels ops-only events and reads the order flags', () => {
+    expect(orderEventLabel({ status: 'delivered', type: null })).toBe('Delivered');
+    expect(orderEventLabel({ status: undefined as never, type: 'stale_step' })).toBe(
+      'Rider’s offline step expired',
+    );
+    const o = toOrder('o1', { status: 'out_for_delivery', arrivedFar: { distanceM: 400 } });
+    expect(o.flags.arrivedFar?.distanceM).toBe(400);
+    expect(o.flags.staleStep).toBeNull();
   });
 });

@@ -1,5 +1,12 @@
 import { Timestamp } from 'firebase/firestore';
-import { activityOf, ago, toOnlineRider, toQueueOrder } from './dispatch.models';
+import {
+  activityOf,
+  ago,
+  orderFlagTags,
+  toOnlineRider,
+  toOrderFlags,
+  toQueueOrder,
+} from './dispatch.models';
 import {
   defaultRiderConfig,
   examplePay,
@@ -35,6 +42,37 @@ describe('dispatch models', () => {
     });
     expect(o).toMatchObject({ shortId: '3F2A9C1B', state: 'issue', tried: 2, cod: true });
     expect(o.cannotDeliver).toEqual({ reason: 'wrong_address', note: 'No such house' });
+  });
+
+  it('reads arrivedFar, needsReview and staleStep for ops', () => {
+    const none = toOrderFlags({});
+    expect(none).toEqual({ arrivedFar: null, needsReview: null, staleStep: null });
+    expect(orderFlagTags(none)).toEqual([]);
+
+    const f = toOrderFlags({
+      arrivedFar: { distanceM: 812.4, at: at(60_000) },
+      needsReview: 'coupon_overuse',
+      staleStep: { kind: 'deliver', queuedAt: at(3 * 3600_000), reportedAt: at(1000) },
+    });
+    expect(f.arrivedFar).toMatchObject({ distanceM: 812.4, noCoords: false });
+    expect(f.staleStep?.kind).toBe('deliver');
+    expect(orderFlagTags(f).map((t) => t.label)).toEqual([
+      '“Delivered” saved offline, never sent',
+      'Arrived 812 m from the pin',
+      'Review: Coupon used past its limit',
+    ]);
+
+    const noPin = toOrderFlags({ arrivedFar: { distanceM: null, noCoords: true } });
+    expect(orderFlagTags(noPin)[0].label).toBe('Arrived: address has no pin');
+    const noGps = toOrderFlags({ arrivedFar: { distanceM: null } });
+    expect(orderFlagTags(noGps)[0].label).toBe('Arrived: no fresh GPS');
+    // Junk is ignored.
+    expect(toOrderFlags({ arrivedFar: 'x', staleStep: { kind: 3 }, needsReview: '' })).toEqual(
+      none,
+    );
+    expect(toQueueOrder('o1', { needsReview: 'coupon_overuse' }).flags.needsReview).toBe(
+      'coupon_overuse',
+    );
   });
 
   it('says how long ago', () => {

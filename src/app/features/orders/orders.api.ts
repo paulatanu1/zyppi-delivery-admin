@@ -67,6 +67,7 @@ export class OrdersApi {
           s.docs.map((d) => ({
             id: d.id,
             status: d.get('status'),
+            type: typeof d.get('type') === 'string' ? d.get('type') : null,
             createdAt: d.get('createdAt') instanceof Timestamp ? d.get('createdAt') : null,
             by: d.get('by') ?? null,
             note: d.get('note') ?? null,

@@ -16,7 +16,7 @@ import { Callables } from '../../core/firebase/callable';
 import { FIRESTORE, STORAGE } from '../../core/firebase/firebase';
 import { Live, liveQuery } from '../../core/firebase/live';
 import { compressImage } from '../../shared/util/image';
-import { DocKey, PayoutInput, Rider, toRider } from './riders.models';
+import { DocKey, PayoutInput, Rider, SelfieCheck, toRider, toSelfieCheck } from './riders.models';
 
 export interface RiderEvent {
   id: string;
@@ -135,6 +135,22 @@ export class RidersApi {
       uid,
       amountPaise,
       note,
+    });
+  }
+
+  /** The rider's last 5 go-online selfie checks (rules: rider + ops). */
+  listenSelfies(uid: string, next: (s: SelfieCheck[]) => void): () => void {
+    return onSnapshot(
+      query(collection(this.db, 'riders', uid, 'selfies'), orderBy('at', 'desc'), limit(5)),
+      (s) => next(s.docs.map((d) => toSelfieCheck(d.id, d.data()))),
+      () => next([]),
+    );
+  }
+
+  /** Lets liveness-only selfies through for 7 more days (audit D-1, ops). */
+  clearSelfieReview(riderId: string) {
+    return this.callables.call<unknown, { clearedUntil: number }>('adminClearSelfieReview', {
+      riderId,
     });
   }
 

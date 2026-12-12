@@ -33,6 +33,7 @@ import {
   activityOf,
   ago,
   mapsLink,
+  orderFlagTags,
 } from './dispatch.models';
 
 /**
@@ -90,6 +91,7 @@ export class DispatchPage {
   readonly ago = ago;
   readonly activityOf = activityOf;
   readonly mapsLink = mapsLink;
+  readonly flagTags = orderFlagTags;
 
   /** Re-render every few seconds for "x min ago" and offer countdowns. */
   readonly now = signal(Date.now());

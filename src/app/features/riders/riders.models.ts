@@ -1,4 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
+import { Role, hasRole } from '../../core/auth/roles';
 
 /** Mirrors zyppi-APP functions/src/riders/model.ts. */
 export type RiderStatus =
@@ -78,6 +79,8 @@ export interface Rider {
   submittedAt: Timestamp | null;
   approvedAt: Timestamp | null;
   lastDeliveredAt: Timestamp | null;
+  /** Ops let liveness-only selfies through until then (adminClearSelfieReview). */
+  selfieClearedUntil: Timestamp | null;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -106,8 +109,49 @@ export function toRider(uid: string, d: Record<string, unknown>): Rider {
     submittedAt: ts(d['submittedAt']),
     approvedAt: ts(d['approvedAt']),
     lastDeliveredAt: ts(d['lastDeliveredAt']),
+    selfieClearedUntil: ts(((d['selfieReview'] ?? {}) as Record<string, unknown>)['clearedUntil']),
   };
 }
+
+/** A go-online selfie check (riders/{uid}/selfies, zyppi-APP dispatch/selfie.ts). */
+export interface SelfieCheck {
+  id: string;
+  /** Storage path (riders/{uid}/duty/…). */
+  path: string;
+  score: number | null;
+  noReference: boolean;
+  passed: boolean;
+  verdict: string;
+  /** Liveness only (no KYC selfie to match): ops should look. */
+  review: boolean;
+  at: Timestamp | null;
+}
+
+export function toSelfieCheck(id: string, d: Record<string, unknown>): SelfieCheck {
+  const score = d['score'];
+  return {
+    id,
+    path: str(d['path']),
+    score: typeof score === 'number' && Number.isFinite(score) ? score : null,
+    noReference: d['noReference'] === true,
+    passed: d['passed'] === true,
+    verdict: str(d['verdict']),
+    review: d['review'] === true,
+    at: ts(d['at']),
+  };
+}
+
+export const SELFIE_VERDICT_LABELS: Record<string, string> = {
+  ok: 'Passed',
+  SELFIE_REQUIRED: 'No selfie',
+  SELFIE_MISMATCH: 'Didn’t match',
+  SELFIE_LOCKED: 'Locked for today',
+  SELFIE_REVIEW_NEEDED: 'Needs review',
+};
+
+/** True while ops' clearance lasts. */
+export const selfieCleared = (r: Pick<Rider, 'selfieClearedUntil'>, nowMs = Date.now()) =>
+  (r.selfieClearedUntil?.toMillis() ?? 0) > nowMs;
 
 export const isMotor = (v: VehicleType | '') => v !== 'cycle' && v !== '';
 
@@ -194,3 +238,9 @@ export function ageOn(dob: string, now = new Date()): number {
     age--;
   return age;
 }
+
+/**
+ * Who sees a rider's go-online selfies and can clear the review: ops only
+ * (adminClearSelfieReview requires ops; the photos are biometric data).
+ */
+export const canReviewSelfies = (role: Role | null) => hasRole(role, ['ops']);

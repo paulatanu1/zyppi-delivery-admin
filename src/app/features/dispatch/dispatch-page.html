@@ -89,6 +89,9 @@
               } @else {
                 <nz-tag nzColor="orange">No rider took it ({{ o.tried }} offered)</nz-tag>
               }
+              @for (t of flagTags(o.flags); track t.key) {
+                <nz-tag [nzColor]="t.color">{{ t.label }}</nz-tag>
+              }
               <span class="flex-1"></span>
               <span class="font-bold">{{ o.totalPaise | rupees }}{{ o.cod ? ' COD' : '' }}</span>
             </div>
