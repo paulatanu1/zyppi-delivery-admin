@@ -77,7 +77,7 @@
                 }
               } @else if (s.payout) {
                 @if (s.payout.method === 'upi') {
-                  UPI {{ s.payout.upiId }}
+                  UPI {{ shownUpi(s.payout) }}
                 } @else {
                   Bank ••{{ s.payout.accountLast4 }} · {{ s.payout.ifsc }}
                 }
