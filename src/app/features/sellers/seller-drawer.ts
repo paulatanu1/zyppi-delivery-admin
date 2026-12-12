@@ -31,6 +31,7 @@ import { hasRole } from '../../core/auth/roles';
 import { FIRESTORE } from '../../core/firebase/firebase';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
+import { shownUpi } from '../../shared/util/upi';
 import { shortOrderId } from '../orders/orders.models';
 import { LedgerRow, SellerEvent, SellerReviewAction, SellersApi } from './sellers.api';
 import {
@@ -39,12 +40,14 @@ import {
   FULFILMENT_LABEL,
   Listing,
   MODEL_LABEL,
+  OwnerDetails,
   Plan,
   STATUS_META,
   Seller,
   photoDistanceM,
   previewPrice,
   reliabilityPercent,
+  withOwnerDetails,
 } from './sellers.models';
 
 interface DocView {
@@ -151,6 +154,9 @@ export class SellerDrawer {
   readonly listings = signal<Listing[]>([]);
   readonly plans = signal<Plan[]>([]);
   readonly payout = signal<Record<string, string> | null>(null);
+  /** private/owner (Batch 3; ops and finance): merged into `seller`. */
+  readonly owner = signal<OwnerDetails | null>(null);
+  readonly shownUpi = shownUpi;
   readonly productNames = signal(
     new Map<string, { name: string; variants: Map<string, string> }>(),
   );
@@ -229,6 +235,7 @@ export class SellerDrawer {
       this.seller.set(undefined);
       this.docs.set([]);
       this.payout.set(null);
+      this.owner.set(null);
       this.checks.set({});
       if (!id) return;
       let first = true;
@@ -236,10 +243,17 @@ export class SellerDrawer {
         this.api.listenSeller(
           id,
           (s) => {
-            this.seller.set(s);
+            this.seller.set(s ? withOwnerDetails(s, this.owner()) : s);
             if (s && first) {
               first = false;
-              void this.loadDocs(s);
+              // PAN, email and docs: private/owner first, the main doc's
+              // old copies otherwise (support can't read it: main doc only).
+              void this.api.ownerDetails(id).then((o) => {
+                if (this.sellerId() !== id) return;
+                this.owner.set(o);
+                this.seller.update((cur) => (cur ? withOwnerDetails(cur, o) : cur));
+                void this.loadDocs(withOwnerDetails(s, o));
+              });
               void this.api.payoutDetails(id).then((p) => this.payout.set(p));
             }
           },

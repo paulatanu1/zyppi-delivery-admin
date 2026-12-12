@@ -16,7 +16,17 @@ import { getDownloadURL, ref } from 'firebase/storage';
 import { Callables } from '../../core/firebase/callable';
 import { FIRESTORE, STORAGE } from '../../core/firebase/firebase';
 import { Live, liveQuery } from '../../core/firebase/live';
-import { Adjustment, Listing, Plan, Seller, toListing, toPlan, toSeller } from './sellers.models';
+import {
+  Adjustment,
+  Listing,
+  OwnerDetails,
+  Plan,
+  Seller,
+  toListing,
+  toOwnerDetails,
+  toPlan,
+  toSeller,
+} from './sellers.models';
 
 export type SellerReviewAction = 'approve' | 'reject' | 'request_changes' | 'suspend' | 'reinstate';
 
@@ -142,6 +152,16 @@ export class SellersApi {
     try {
       const s = await getDoc(doc(this.db, 'sellers', id, 'private', 'payout'));
       return s.exists() ? (s.data() as Record<string, string>) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** PAN, Aadhaar last 4, email, KYC docs (ops and finance by rules; null otherwise). */
+  async ownerDetails(id: string): Promise<OwnerDetails | null> {
+    try {
+      const s = await getDoc(doc(this.db, 'sellers', id, 'private', 'owner'));
+      return s.exists() ? toOwnerDetails(s.data()) : null;
     } catch {
       return null;
     }

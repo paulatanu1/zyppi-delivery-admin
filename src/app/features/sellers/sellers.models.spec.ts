@@ -5,7 +5,9 @@ import {
   reliabilityPercent,
   toListing,
   toPlan,
+  toOwnerDetails,
   toSeller,
+  withOwnerDetails,
 } from './sellers.models';
 
 describe('sellers models', () => {
@@ -59,5 +61,27 @@ describe('sellers models', () => {
     });
     expect(toPlan('p', { name: 'Quarterly', months: 3, feePaise: 149900 }).months).toBe(3);
     expect(toPlan('p', { months: 7 }).months).toBe(1);
+  });
+
+  it('reads the masked UPI ID and merges private/owner (Batch 3)', () => {
+    const s = toSeller('u1', {
+      pan: '',
+      email: 'old@x.in',
+      docs: { selfie: { path: 'sellers/u1/kyc/s.jpg' } },
+      payout: { method: 'upi', upiId: null, upiMasked: 'si••••@okaxis' },
+    });
+    expect(s.payout).toMatchObject({ method: 'upi', upiId: null, upiMasked: 'si••••@okaxis' });
+    const owner = toOwnerDetails({
+      pan: 'ABCDE1234F',
+      email: '',
+      aadhaarLast4: '4321',
+      docs: { signature: { path: 'sellers/u1/kyc/sig.png' }, bad: { path: 'x' } },
+    });
+    expect(Object.keys(owner.docs)).toEqual(['signature']);
+    const merged = withOwnerDetails(s, owner);
+    expect(merged.pan).toBe('ABCDE1234F');
+    expect(merged.email).toBe('old@x.in');
+    expect(Object.keys(merged.docs).sort()).toEqual(['selfie', 'signature']);
+    expect(withOwnerDetails(s, null)).toBe(s);
   });
 });

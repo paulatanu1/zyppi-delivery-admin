@@ -26,6 +26,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { hasRole } from '../../core/auth/roles';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
+import { shownUpi } from '../../shared/util/upi';
 import { Confirm } from '../../shared/ui/confirm';
 import { shortOrderId } from '../orders/orders.models';
 import { CashEntry, RiderEvent, RidersApi, ReviewAction } from './riders.api';
@@ -153,6 +154,8 @@ export class RiderDrawer {
   readonly events = signal<RiderEvent[]>([]);
   readonly cash = signal<CashEntry[]>([]);
   readonly payout = signal<PayoutInput | null>(null);
+  /** The main doc's UPI ID, masked (Batch 3; the full one is finance-only). */
+  readonly shownUpi = shownUpi;
   /** Last go-online selfie checks, with thumbnail URLs once loaded. */
   readonly selfies = signal<(SelfieCheck & { url: string | null })[]>([]);
   readonly clearingSelfie = signal(false);

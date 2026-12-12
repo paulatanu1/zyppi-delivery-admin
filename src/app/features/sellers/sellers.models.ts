@@ -87,7 +87,10 @@ export interface Seller {
   docs: Partial<Record<DocKey, Capture>>;
   payout: {
     method: 'upi' | 'bank';
+    /** Full ID on summaries from before Batch 3 only; show [shownUpi] instead. */
     upiId: string | null;
+    /** "ra••••@okaxis" (Batch 3). */
+    upiMasked: string | null;
     accountLast4: string | null;
     ifsc: string | null;
   } | null;
@@ -109,16 +112,28 @@ export interface Seller {
   submittedAt: Timestamp | null;
 }
 
+/**
+ * sellers/{id}/private/owner (Batch 3): PAN, Aadhaar last 4, email and KYC
+ * docs. Ops and finance read it (not support). Sellers from before the
+ * move still have them on the main doc, so [withOwnerDetails] falls back.
+ */
+export interface OwnerDetails {
+  pan: string;
+  aadhaarLast4: string;
+  email: string;
+  docs: Partial<Record<DocKey, Capture>>;
+}
+
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const ts = (v: unknown) => (v instanceof Timestamp ? v : null);
 const obj = (v: unknown) =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 
-export function toSeller(id: string, d: Record<string, unknown>): Seller {
+function toDocs(raw: unknown): Partial<Record<DocKey, Capture>> {
   const docs: Partial<Record<DocKey, Capture>> = {};
   for (const { key } of DOCS) {
-    const c = obj(obj(d['docs'])[key]);
+    const c = obj(obj(raw)[key]);
     if (typeof c['path'] === 'string') {
       docs[key] = {
         path: c['path'],
@@ -128,6 +143,35 @@ export function toSeller(id: string, d: Record<string, unknown>): Seller {
       };
     }
   }
+  return docs;
+}
+
+export function toOwnerDetails(d: Record<string, unknown>): OwnerDetails {
+  return {
+    pan: str(d['pan']),
+    aadhaarLast4: str(d['aadhaarLast4']),
+    email: str(d['email']),
+    docs: toDocs(d['docs']),
+  };
+}
+
+/**
+ * The seller with private/owner merged in: its values win where set, the
+ * main doc's old copies fill the rest; docs merge per key. `owner` null
+ * (missing, or the role can't read it): the seller as it is.
+ */
+export function withOwnerDetails(s: Seller, owner: OwnerDetails | null): Seller {
+  if (!owner) return s;
+  return {
+    ...s,
+    pan: owner.pan || s.pan,
+    email: owner.email || s.email,
+    docs: { ...s.docs, ...owner.docs },
+  };
+}
+
+export function toSeller(id: string, d: Record<string, unknown>): Seller {
+  const docs = toDocs(d['docs']);
   const p = obj(d['payout']);
   const sub = obj(d['subscription']);
   const rating = obj(d['rating']);
@@ -159,6 +203,7 @@ export function toSeller(id: string, d: Record<string, unknown>): Seller {
         ? {
             method: p['method'],
             upiId: (p['upiId'] as string) ?? null,
+            upiMasked: (p['upiMasked'] as string) ?? null,
             accountLast4: (p['accountLast4'] as string) ?? null,
             ifsc: (p['ifsc'] as string) ?? null,
           }

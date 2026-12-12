@@ -67,7 +67,10 @@ export interface Rider {
   docs: Partial<Record<DocKey, string>>;
   payout: {
     method: 'upi' | 'bank';
+    /** Full ID on summaries from before Batch 3 only; show [shownUpi] instead. */
     upiId: string | null;
+    /** "ra••••@okaxis" (Batch 3). */
+    upiMasked?: string | null;
     accountLast4: string | null;
     ifsc: string | null;
   } | null;
