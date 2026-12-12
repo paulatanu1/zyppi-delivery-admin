@@ -26,6 +26,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { hasRole } from '../../core/auth/roles';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
+import { Confirm } from '../../shared/ui/confirm';
 import { shortOrderId } from '../orders/orders.models';
 import { CashEntry, RiderEvent, RidersApi, ReviewAction } from './riders.api';
 import {
@@ -34,10 +35,14 @@ import {
   PayoutInput,
   Rider,
   RiderStatus,
+  SELFIE_VERDICT_LABELS,
   STATUS_META,
+  SelfieCheck,
   ageOn,
+  canReviewSelfies,
   isMotor,
   onTimePercent,
+  selfieCleared,
   vehicleLabel,
 } from './riders.models';
 
@@ -137,6 +142,7 @@ export class RiderDrawer {
   private readonly api = inject(RidersApi);
   private readonly auth = inject(AuthService);
   private readonly toast = inject(NzMessageService);
+  private readonly confirmDialog = inject(Confirm);
 
   readonly uid = input<string | null>(null);
   readonly areaNames = input<Map<string, string>>(new Map());
@@ -147,6 +153,9 @@ export class RiderDrawer {
   readonly events = signal<RiderEvent[]>([]);
   readonly cash = signal<CashEntry[]>([]);
   readonly payout = signal<PayoutInput | null>(null);
+  /** Last go-online selfie checks, with thumbnail URLs once loaded. */
+  readonly selfies = signal<(SelfieCheck & { url: string | null })[]>([]);
+  readonly clearingSelfie = signal(false);
   readonly checks = signal<Record<string, boolean>>({});
   readonly busy = signal(false);
 
@@ -162,8 +171,12 @@ export class RiderDrawer {
   readonly vehicle = vehicleLabel;
   readonly onTime = onTimePercent;
   readonly short = shortOrderId;
+  readonly verdictLabels = SELFIE_VERDICT_LABELS;
+  readonly selfieCleared = selfieCleared;
   readonly width = computed(() => (globalThis.innerWidth < 760 ? '100%' : 680));
   readonly canReview = computed(() => hasRole(this.auth.role(), ['ops']));
+  /** Selfie section and its listener: ops only. */
+  readonly canSeeSelfies = computed(() => canReviewSelfies(this.auth.role()));
   readonly canSettle = computed(() => hasRole(this.auth.role(), ['finance', 'ops']));
   readonly checklist = computed(() => {
     const motor = isMotor(this.rider()?.vehicleType ?? '');
@@ -183,10 +196,12 @@ export class RiderDrawer {
     };
     effect(() => {
       const uid = this.uid();
+      const seeSelfies = this.canSeeSelfies();
       stopAll();
       this.rider.set(undefined);
       this.docs.set([]);
       this.payout.set(null);
+      this.selfies.set([]);
       if (!uid) return;
       let first = true;
       stops.push(
@@ -206,6 +221,10 @@ export class RiderDrawer {
         this.api.listenEvents(uid, (e) => this.events.set(e)),
         this.api.listenCash(uid, (c) => this.cash.set(c)),
       );
+      // Biometric photos: only ops read them (no listener for other roles).
+      if (seeSelfies) {
+        stops.push(this.api.listenSelfies(uid, (list) => void this.loadSelfies(uid, list)));
+      }
     });
     inject(DestroyRef).onDestroy(stopAll);
   }
@@ -219,6 +238,38 @@ export class RiderDrawer {
       }),
     );
     this.docs.set(views);
+  }
+
+  private async loadSelfies(uid: string, list: SelfieCheck[]): Promise<void> {
+    const views = await Promise.all(
+      list.map(async (c) => ({
+        ...c,
+        url: c.path ? await this.api.docUrl(c.path).catch(() => null) : null,
+      })),
+    );
+    // A newer rider opened meanwhile: drop the old answer.
+    if (this.uid() === uid) this.selfies.set(views);
+  }
+
+  /** Ops looked at the liveness-only selfies: let the rider go online (7 days). */
+  async clearSelfieReview(): Promise<void> {
+    const r = this.rider();
+    if (!r || !this.canSeeSelfies()) return;
+    const ok = await this.confirmDialog.ask({
+      title: 'Clear selfie review?',
+      content: `${r.fullName || 'This rider'} can go online with a liveness-only selfie for the next 7 days. Only do this after checking the selfies above match the rider.`,
+      okText: 'Clear review',
+    });
+    if (!ok) return;
+    this.clearingSelfie.set(true);
+    try {
+      await this.api.clearSelfieReview(r.uid);
+      this.toast.success(`${r.fullName || 'Rider'}: selfie review cleared for 7 days`);
+    } catch (e) {
+      this.toast.error((e as Error).message);
+    } finally {
+      this.clearingSelfie.set(false);
+    }
   }
 
   toggleCheck(key: string, on: boolean): void {

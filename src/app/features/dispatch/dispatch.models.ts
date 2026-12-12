@@ -35,6 +35,20 @@ export interface QueueOrder {
   riderName: string | null;
   cannotDeliver: { reason: string; note: string | null } | null;
   addressText: string;
+  flags: OrderFlags;
+}
+
+/**
+ * What ops should look at on an order (zyppi-APP functions):
+ * arrivedFar — "arrived" away from the customer's pin, or with no fresh
+ * GPS / no pin (dispatch/delivery.ts riderArrived); needsReview — set at
+ * placing (orders/quote.ts, e.g. coupon_overuse); staleStep — a step the
+ * rider app queued offline expired before it was sent (riderReportStaleStep).
+ */
+export interface OrderFlags {
+  arrivedFar: { distanceM: number | null; noCoords: boolean; at: Timestamp | null } | null;
+  needsReview: string | null;
+  staleStep: { kind: string; queuedAt: Timestamp | null; reportedAt: Timestamp | null } | null;
 }
 
 export interface SosAlert {
@@ -96,7 +110,70 @@ export function toQueueOrder(id: string, d: Record<string, unknown>): QueueOrder
       ? { reason: str(cd['reason']), note: str(cd['note']) || null }
       : null,
     addressText: str(d['addressText']),
+    flags: toOrderFlags(d),
   };
+}
+
+export function toOrderFlags(d: Record<string, unknown>): OrderFlags {
+  const far = d['arrivedFar'];
+  const f = obj(far);
+  const stale = obj(d['staleStep']);
+  const review = d['needsReview'];
+  return {
+    arrivedFar:
+      far && typeof far === 'object'
+        ? { distanceM: num(f['distanceM']), noCoords: f['noCoords'] === true, at: ts(f['at']) }
+        : null,
+    needsReview: typeof review === 'string' && review ? review : review === true ? 'review' : null,
+    staleStep: str(stale['kind'])
+      ? {
+          kind: str(stale['kind']),
+          queuedAt: ts(stale['queuedAt']),
+          reportedAt: ts(stale['reportedAt']),
+        }
+      : null,
+  };
+}
+
+export const NEEDS_REVIEW_LABELS: Record<string, string> = {
+  coupon_overuse: 'Coupon used past its limit',
+};
+
+const STALE_STEP_LABELS: Record<string, string> = {
+  arrived: '“At the door”',
+  deliver: '“Delivered”',
+};
+
+export interface FlagTag {
+  key: 'arrivedFar' | 'needsReview' | 'staleStep';
+  label: string;
+  color: string;
+}
+
+/** Tags for the dispatch board and the order drawer, most urgent first. */
+export function orderFlagTags(f: OrderFlags): FlagTag[] {
+  const tags: FlagTag[] = [];
+  if (f.staleStep) {
+    const step = STALE_STEP_LABELS[f.staleStep.kind] ?? f.staleStep.kind;
+    tags.push({ key: 'staleStep', label: `${step} saved offline, never sent`, color: 'volcano' });
+  }
+  if (f.arrivedFar) {
+    const a = f.arrivedFar;
+    const label = a.noCoords
+      ? 'Arrived: address has no pin'
+      : a.distanceM == null
+        ? 'Arrived: no fresh GPS'
+        : `Arrived ${Math.round(a.distanceM)} m from the pin`;
+    tags.push({ key: 'arrivedFar', label, color: 'orange' });
+  }
+  if (f.needsReview) {
+    tags.push({
+      key: 'needsReview',
+      label: `Review: ${NEEDS_REVIEW_LABELS[f.needsReview] ?? f.needsReview}`,
+      color: 'gold',
+    });
+  }
+  return tags;
 }
 
 export function toSos(id: string, d: Record<string, unknown>): SosAlert {

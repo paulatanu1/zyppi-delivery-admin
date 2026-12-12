@@ -39,7 +39,9 @@ import {
   STATUS_META,
   onlineRefundable,
   navigateUrl,
+  orderEventLabel,
 } from './orders.models';
+import { orderFlagTags } from '../dispatch/dispatch.models';
 
 /** One order: timeline, customer, items, bill, payment/refunds and actions. */
 @Component({
@@ -130,6 +132,11 @@ export class OrderDrawer {
     return o ? (this.areaNames().get(o.serviceAreaId) ?? o.serviceAreaId) : '';
   });
   readonly navigate = computed(() => navigateUrl(this.order()?.address ?? null));
+  /** arrivedFar / needsReview / staleStep for ops. */
+  readonly flagTags = computed(() => {
+    const o = this.order();
+    return o ? orderFlagTags(o.flags) : [];
+  });
   readonly refundable = computed(() => {
     const o = this.order();
     return o ? onlineRefundable(o) : 0;
@@ -196,7 +203,7 @@ export class OrderDrawer {
   }
 
   eventLabel(e: OrderEvent): string {
-    return STATUS_META[e.status]?.label ?? e.status;
+    return orderEventLabel(e);
   }
 
   async advance(): Promise<void> {

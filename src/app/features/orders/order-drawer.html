@@ -41,6 +41,14 @@
             />
           }
 
+          @if (flagTags().length) {
+            <div class="flex flex-wrap gap-2 pb-2" aria-label="Needs a look">
+              @for (t of flagTags(); track t.key) {
+                <nz-tag [nzColor]="t.color">{{ t.label }}</nz-tag>
+              }
+            </div>
+          }
+
           <!-- Timeline -->
           <div class="pb-2">
             <nz-timeline>
