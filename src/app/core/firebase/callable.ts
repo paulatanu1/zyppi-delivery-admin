@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { httpsCallable } from 'firebase/functions';
+import { HttpsCallableOptions, httpsCallable } from 'firebase/functions';
 import { FUNCTIONS } from './firebase';
 
 /** Typed Cloud Functions callables (asia-south1). */
@@ -7,9 +7,10 @@ import { FUNCTIONS } from './firebase';
 export class Callables {
   private readonly functions = inject(FUNCTIONS);
 
-  async call<Req, Res>(name: string, data: Req): Promise<Res> {
+  /** `options.timeout`: for callables whose server timeout is above the SDK's 70 s default. */
+  async call<Req, Res>(name: string, data: Req, options?: HttpsCallableOptions): Promise<Res> {
     try {
-      const result = await httpsCallable<Req, Res>(this.functions, name)(data);
+      const result = await httpsCallable<Req, Res>(this.functions, name, options)(data);
       return result.data;
     } catch (e) {
       throw new Error(callableErrorMessage(e), { cause: e });

@@ -114,6 +114,7 @@ export const NAV: NavGroup[] = [
       },
       { label: 'Admins & roles', icon: 'safety-certificate', link: '/settings/staff', roles: [] },
       { label: 'Legal documents', icon: 'file-protect', link: '/settings/legal', roles: [] },
+      { label: 'App releases', icon: 'mobile', link: '/settings/releases', roles: [] },
       { label: 'Audit log', icon: 'history', link: '/settings/audit', roles: [] },
       { label: 'Store settings', icon: 'setting', link: '/store-settings', roles: ['ops'] },
       { label: 'Rider settings', icon: 'tool', link: '/rider-settings', roles: ['ops'] },

@@ -300,6 +300,13 @@ export const routes: Routes = [
             loadComponent: () => import('./features/legal/legal-page').then((m) => m.LegalPage),
           },
           {
+            path: 'releases',
+            title: 'App releases · Zyppi Admin',
+            data: { heading: 'Settings' },
+            loadComponent: () =>
+              import('./features/releases/releases-page').then((m) => m.ReleasesPage),
+          },
+          {
             path: 'audit',
             title: 'Audit log · Zyppi Admin',
             data: { heading: 'Settings' },

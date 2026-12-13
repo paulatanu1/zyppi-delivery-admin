@@ -1,0 +1,230 @@
+<z-page-header
+  title="App releases"
+  subtitle="The seller and rider apps downloaded from the website: what is live, publishing a new build, and the server-side minimum version. Every change is recorded in the audit log."
+/>
+
+<z-page-state [status]="releases.status()" [error]="releases.error()" (retry)="releases.retry()">
+  <div class="grid gap-4 lg:grid-cols-2 mb-8">
+    @for (app of apps; track app) {
+      <section class="z-card p-5 flex flex-col gap-4" [attr.aria-label]="labels[app]">
+        <div class="flex items-start gap-4">
+          <span class="icon"
+            ><span nz-icon [nzType]="app === 'rider' ? 'car' : 'shop'"></span
+          ></span>
+          <div class="flex-1 min-w-0">
+            <h3 class="text-[16px]">{{ labels[app] }}</h3>
+            @if (release(app); as r) {
+              <div class="flex flex-wrap items-center gap-2 mt-1">
+                <span class="font-extrabold text-[18px]"
+                  >{{ r.latestVersionName }} ({{ r.latestVersionCode }})</span
+                >
+                @if (r.forceUpdate) {
+                  <nz-tag nzColor="error">Force update</nz-tag>
+                }
+              </div>
+            } @else {
+              <p class="z-muted mt-1">No release published yet.</p>
+            }
+          </div>
+        </div>
+
+        @if (release(app); as r) {
+          <dl class="facts">
+            <dt>Minimum supported</dt>
+            <dd>{{ r.minSupportedVersionName }} ({{ r.minSupportedVersionCode }})</dd>
+            <dt>Force update</dt>
+            <dd>{{ r.forceUpdate ? 'On: every older build must update' : 'Off' }}</dd>
+            <dt>Rollout</dt>
+            <dd>{{ r.rolloutPercent }}%</dd>
+            <dt>Size</dt>
+            <dd>{{ size(r.sizeBytes) }}</dd>
+            <dt>File SHA-256</dt>
+            <dd class="flex items-center gap-2">
+              <code [attr.title]="r.sha256">{{ short(r.sha256) }}</code>
+              @if (r.sha256) {
+                <button
+                  nz-button
+                  nzType="text"
+                  nzSize="small"
+                  type="button"
+                  (click)="copy(r.sha256)"
+                  aria-label="Copy file SHA-256"
+                >
+                  <span nz-icon nzType="copy"></span>
+                </button>
+              }
+            </dd>
+            <dt>Signing cert SHA-256</dt>
+            <dd>
+              <code [attr.title]="r.certSha256">{{ short(r.certSha256) }}</code>
+            </dd>
+            <dt>Download</dt>
+            <dd>
+              @if (safeUrl(r.apkUrl); as url) {
+                <a [href]="url" target="_blank" rel="noopener noreferrer" class="break-all">
+                  <span nz-icon nzType="link"></span> Versioned APK
+                </a>
+              } @else {
+                <span class="z-muted">{{ r.apkUrl || '—' }}</span>
+              }
+            </dd>
+            <dt>Published</dt>
+            <dd>{{ r.publishedAt | when }} by {{ publishedBy(r) }}</dd>
+          </dl>
+        }
+
+        <!-- Server enforcement -->
+        <div class="enforce" [class.on]="enforced(app)">
+          <div class="flex items-start gap-3">
+            <div class="flex-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-extrabold">Server enforcement</span>
+                @if (enforced(app)) {
+                  <nz-tag nzColor="warning">On</nz-tag>
+                } @else {
+                  <nz-tag>Off</nz-tag>
+                }
+              </div>
+              <p class="z-caption mt-1">
+                @if (release(app)) {
+                  On: the server refuses going online from builds below the minimum.
+                } @else {
+                  Publish a release first.
+                }
+              </p>
+            </div>
+            <nz-switch
+              [ngModel]="enforced(app)"
+              [nzControl]="true"
+              [nzLoading]="enforceSaving() === app"
+              [nzDisabled]="
+                (!release(app) && !enforced(app)) ||
+                (enforceSaving() !== null && enforceSaving() !== app)
+              "
+              (click)="toggleEnforce(app)"
+              [attr.aria-label]="'Server enforcement, ' + labels[app]"
+            />
+          </div>
+
+          @if (outcome()[app]; as o) {
+            <div class="result mt-3" role="status">
+              <p class="font-bold">
+                {{ o.failed ? 'Sweep stopped early. Counts so far:' : 'Sweep done:' }}
+              </p>
+              @if (o.swept; as s) {
+                <ul class="list-none p-0 m-0 mt-1">
+                  @for (line of sweepLines(app, s); track line) {
+                    <li>{{ line }}</li>
+                  }
+                </ul>
+              } @else {
+                <p class="z-muted">No counts returned.</p>
+              }
+              <div class="flex flex-wrap items-center gap-3 mt-3">
+                @if (secondsLeft(app) > 0) {
+                  <span class="z-caption" aria-live="polite">
+                    <span nz-icon nzType="clock-circle"></span>
+                    Other servers catch up in {{ secondsLeft(app) }} s; then sweep again.
+                  </span>
+                } @else {
+                  <button
+                    nz-button
+                    nzSize="small"
+                    type="button"
+                    [nzLoading]="enforceSaving() === app"
+                    [disabled]="enforceSaving() !== null"
+                    (click)="rerun(app)"
+                  >
+                    <span nz-icon nzType="reload"></span>Run sweep again
+                  </button>
+                }
+                <button
+                  nz-button
+                  nzType="link"
+                  nzSize="small"
+                  type="button"
+                  (click)="dismissOutcome(app)"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          }
+
+          @if (enforceError()[app]; as msg) {
+            <nz-alert class="block mt-3" nzType="error" nzShowIcon [nzMessage]="msg" />
+          }
+        </div>
+      </section>
+    }
+  </div>
+
+  <h3 class="text-[16px] mb-3">Publish a build</h3>
+  <p class="z-muted text-[13px] mb-3">
+    Upload the signed APK with the release script first; this publishes the uploaded file.
+  </p>
+  <section class="z-card p-5 mb-8">
+    <nz-tabs>
+      @for (app of apps; track app) {
+        <nz-tab [nzTitle]="labels[app]">
+          <z-release-publish-form
+            [app]="app"
+            [current]="release(app)"
+            (published)="onPublished()"
+          />
+        </nz-tab>
+      }
+    </nz-tabs>
+  </section>
+</z-page-state>
+
+<div class="flex items-center gap-3 mb-3">
+  <h3 class="text-[16px] flex-1">History</h3>
+  <button
+    nz-button
+    nzSize="small"
+    type="button"
+    (click)="reloadHistory()"
+    aria-label="Reload history"
+  >
+    <span nz-icon nzType="reload"></span>
+  </button>
+</div>
+<z-page-state
+  [status]="historyStatus()"
+  [error]="historyError()"
+  [empty]="history().length === 0"
+  emptyTitle="No releases recorded yet"
+  emptyText="Publishing a build and switching server enforcement show up here."
+  (retry)="reloadHistory()"
+>
+  <ol class="flex flex-col gap-3 list-none p-0 m-0">
+    @for (h of history(); track h.id) {
+      <li class="z-card p-4">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span
+            nz-icon
+            [nzType]="h.action === 'release.publish' ? 'upload' : 'safety-certificate'"
+          ></span>
+          <span class="font-extrabold">{{ h.title }}</span>
+          <span class="z-caption ml-auto">{{ h.at | when }}</span>
+        </div>
+        <div class="z-caption mt-1">by {{ h.actor }}</div>
+        @if (h.lines.length) {
+          <ul class="list-none p-0 m-0 mt-2 text-[13px]">
+            @for (line of h.lines; track $index) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        }
+      </li>
+    }
+  </ol>
+  @if (historyCursor()) {
+    <div class="flex justify-center mt-6">
+      <button nz-button type="button" [nzLoading]="loadingMore()" (click)="moreHistory()">
+        Load older
+      </button>
+    </div>
+  }
+</z-page-state>
