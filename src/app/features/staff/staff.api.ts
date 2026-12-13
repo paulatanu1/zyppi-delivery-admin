@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { Timestamp, collection, orderBy, query } from 'firebase/firestore';
+import { Timestamp, collection, doc, getDoc, orderBy, query } from 'firebase/firestore';
 import { Role, isRole } from '../../core/auth/roles';
 import { Callables } from '../../core/firebase/callable';
 import { FIRESTORE } from '../../core/firebase/firebase';
@@ -40,6 +40,21 @@ export class StaffApi {
         })
         .filter((m): m is StaffMember => m !== null),
     );
+  }
+
+  /**
+   * One-off read of just these staff/{uid} docs (no listener): uid → email
+   * for the ones that exist and have one.
+   */
+  async emailsOf(uids: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(uids.filter((u) => u))];
+    const snaps = await Promise.all(unique.map((uid) => getDoc(doc(this.db, 'staff', uid))));
+    const out = new Map<string, string>();
+    for (const s of snaps) {
+      const email = s.get('email');
+      if (s.exists() && typeof email === 'string' && email) out.set(s.id, email);
+    }
+    return out;
   }
 
   /** role = null removes access (and signs them out within the hour). */

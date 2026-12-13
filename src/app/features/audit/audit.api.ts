@@ -90,4 +90,6 @@ export const ACTION_LABELS: Record<string, string> = {
   'features.update': 'Changed service switches',
   'staff.setRole': 'Granted or changed a role',
   'staff.removeRole': 'Removed staff access',
+  'release.publish': 'Release published',
+  'release.serverEnforce': 'Server version check changed',
 };
