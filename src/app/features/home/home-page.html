@@ -9,7 +9,7 @@
 
 <z-page-state
   [status]="status()"
-  [error]="sections.error() ?? categories.error() ?? products.error() ?? areas.error()"
+  [error]="sections.error() ?? categories.error() ?? areas.error()"
   [empty]="ordered().length === 0"
   emptyTitle="Home is empty"
   emptyText="Add a banner carousel to start. Other sections come from the catalogue seed."
@@ -231,8 +231,11 @@
               @case ('product') {
                 <nz-select
                   nzShowSearch
+                  nzServerSearch
                   nzPlaceHolder="Search products"
                   aria-label="Product"
+                  [nzLoading]="productPicker.searching()"
+                  (nzOnSearch)="productPicker.search($event)"
                   [nzOptions]="productOptions()"
                   [ngModel]="e.banner.linkTarget"
                   (ngModelChange)="patch({ linkTarget: $event })"

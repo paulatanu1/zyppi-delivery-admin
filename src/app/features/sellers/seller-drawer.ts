@@ -8,9 +8,9 @@ import {
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { collection, getDocs } from 'firebase/firestore';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
 import { NzButtonModule } from 'ng-zorro-antd/button';
 import { NzCheckboxModule } from 'ng-zorro-antd/checkbox';
@@ -28,10 +28,10 @@ import { NzSwitchModule } from 'ng-zorro-antd/switch';
 import { NzTagModule } from 'ng-zorro-antd/tag';
 import { AuthService } from '../../core/auth/auth.service';
 import { hasRole } from '../../core/auth/roles';
-import { FIRESTORE } from '../../core/firebase/firebase';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
 import { shownUpi } from '../../shared/util/upi';
+import { CatalogApi } from '../catalog/catalog.api';
 import { shortOrderId } from '../orders/orders.models';
 import { LedgerRow, SellerEvent, SellerReviewAction, SellersApi } from './sellers.api';
 import {
@@ -140,7 +140,7 @@ const ACTION_COPY: Record<
 export class SellerDrawer {
   private readonly api = inject(SellersApi);
   private readonly auth = inject(AuthService);
-  private readonly db = inject(FIRESTORE);
+  private readonly catalog = inject(CatalogApi);
   private readonly toast = inject(NzMessageService);
 
   readonly sellerId = input<string | null>(null);
@@ -228,7 +228,11 @@ export class SellerDrawer {
       .plans()
       .then((p) => this.plans.set(p))
       .catch(() => undefined);
-    void this.loadProductNames();
+    // Names for the listed products only (not the whole catalogue).
+    effect(() => {
+      const ids = this.listings().map((l) => l.productId);
+      untracked(() => void this.loadProductNames(ids));
+    });
     effect(() => {
       const id = this.sellerId();
       stopAll();
@@ -267,24 +271,21 @@ export class SellerDrawer {
     inject(DestroyRef).onDestroy(stopAll);
   }
 
-  private async loadProductNames(): Promise<void> {
+  private async loadProductNames(ids: string[]): Promise<void> {
+    const missing = [...new Set(ids)].filter((id) => id && !this.productNames().has(id));
+    if (!missing.length) return;
     try {
-      const s = await getDocs(collection(this.db, 'products'));
-      this.productNames.set(
-        new Map(
-          s.docs.map((d) => [
-            d.id,
-            {
-              name: (d.get('name') as string) ?? d.id,
-              variants: new Map(
-                ((d.get('variants') as { id: string; label: string }[] | undefined) ?? []).map(
-                  (v) => [v.id, v.label],
-                ),
-              ),
-            },
-          ]),
-        ),
-      );
+      const found = await this.catalog.productsByIds(missing);
+      this.productNames.update((m) => {
+        const next = new Map(m);
+        for (const p of found.values()) {
+          next.set(p.id, {
+            name: p.name || p.id,
+            variants: new Map(p.variants.map((v) => [v.id, v.label])),
+          });
+        }
+        return next;
+      });
     } catch {
       // Names fall back to ids.
     }

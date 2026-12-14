@@ -91,6 +91,8 @@ export class ProductEditor {
   readonly product = input<Product | 'new' | null>(null);
   readonly categories = input<Category[]>([]);
   readonly closed = output<void>();
+  /** After a save or delete (before closed), so the list can re-read. */
+  readonly changed = output<void>();
 
   readonly name = signal('');
   readonly brand = signal('');
@@ -240,6 +242,7 @@ export class ProductEditor {
         })),
       });
       this.toast.success(res.created ? 'Product created' : 'Product saved');
+      this.changed.emit();
       this.closed.emit();
     } catch (e) {
       this.error.set((e as Error).message);
@@ -265,6 +268,7 @@ export class ProductEditor {
     try {
       await this.api.deleteProduct(p.id);
       this.toast.success('Product deleted');
+      this.changed.emit();
       this.closed.emit();
     } catch (e) {
       this.error.set((e as Error).message);

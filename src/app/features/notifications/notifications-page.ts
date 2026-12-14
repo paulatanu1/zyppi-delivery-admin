@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { collection, getDocs } from 'firebase/firestore';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
@@ -21,6 +29,7 @@ import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
 import { CatalogApi } from '../catalog/catalog.api';
 import { ImagePicker } from '../catalog/image-picker';
+import { ProductPicker } from '../catalog/product-picker';
 import { fromLocalInput, toLocalInput } from '../home/home.models';
 import { SettingsApi } from '../settings/settings.api';
 import { Audience, NotificationsApi } from './notifications.api';
@@ -79,7 +88,6 @@ export class NotificationsPage {
   readonly templates = this.api.watchTemplates();
   readonly areas = inject(SettingsApi).watchServiceAreas();
   readonly categories = this.catalog.watchCategories();
-  readonly products = this.catalog.watchProducts();
   readonly status = allReady(this.campaigns, this.templates, this.areas);
 
   readonly coupons = signal<{ label: string; value: string }[]>([]);
@@ -115,11 +123,16 @@ export class NotificationsPage {
   readonly categoryOptions = computed(() =>
     (this.categories.value() ?? []).map((c) => ({ label: c.name, value: c.id })),
   );
-  readonly productOptions = computed(() =>
-    (this.products.value() ?? [])
-      .filter((p) => p.isActive)
-      .map((p) => ({ label: p.name, value: p.id })),
-  );
+  /** The draft's linked product, so the picker can show its name. */
+  private readonly linkedProduct = computed(() => {
+    const d = this.draft();
+    return d?.linkType === 'product' && d.linkTarget ? [d.linkTarget] : [];
+  });
+  /** Server search over products in the app (no listener on the whole catalogue). */
+  readonly productPicker = new ProductPicker(this.catalog, this.linkedProduct, {
+    activeOnly: true,
+  });
+  readonly productOptions = this.productPicker.options;
   readonly presets = PRESETS;
   readonly templateOptions = computed(() => [
     ...(this.templates.value() ?? []).map((t) => ({
@@ -147,6 +160,8 @@ export class NotificationsPage {
   });
 
   constructor() {
+    effect(() => void this.productPicker.ensure(this.linkedProduct()));
+    inject(DestroyRef).onDestroy(() => this.productPicker.dispose());
     // Coupon codes for the link picker (staff can read coupons).
     void getDocs(collection(this.db, 'coupons'))
       .then((s) =>

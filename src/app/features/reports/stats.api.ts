@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import {
+  QueryDocumentSnapshot,
   Timestamp,
   collection,
   doc,
@@ -9,10 +10,13 @@ import {
   limit,
   orderBy,
   query,
+  startAfter,
   where,
 } from 'firebase/firestore';
 import { FIRESTORE } from '../../core/firebase/firebase';
 import { Live, liveDoc, liveQuery } from '../../core/firebase/live';
+import { CatalogApi } from '../catalog/catalog.api';
+import { Store, outsideSeller } from '../catalog/catalog.models';
 import { Order, toOrder } from '../orders/orders.models';
 import { CatalogIndex, RefundLine, StockLine } from './reports.models';
 import { DayStats, emptyDay, toDayStats } from './stats.models';
@@ -20,11 +24,25 @@ import { DayStats, emptyDay, toDayStats } from './stats.models';
 const DAILY = 'stats/daily/days';
 const AREAS = 'stats/areas/days';
 const OPEN = ['placed', 'packed', 'out_for_delivery'];
+/** Stock rows per page of the inventory report. */
+export const STOCK_PAGE_SIZE = 300;
+
+/** Where a stock page ends (opaque to the page). */
+export type StockCursor = QueryDocumentSnapshot;
+
+export interface StockPage {
+  lines: StockLine[];
+  cursor: StockCursor | null;
+  more: boolean;
+}
 
 /** Read-only: the counters are written by the onOrderWritten trigger. */
 @Injectable({ providedIn: 'root' })
 export class StatsApi {
   private readonly db = inject(FIRESTORE);
+  private readonly catalog = inject(CatalogApi);
+  /** Read once per session (whole categories + products); see catalogIndex(). */
+  private catalogIndexCache: Promise<CatalogIndex> | null = null;
 
   /** Injection context only. One day's counters, live (empty if no orders yet). */
   watchDay(day: string): Live<DayStats> {
@@ -87,8 +105,19 @@ export class StatsApi {
     return new Map(s.docs.map((d) => [d.id, (d.get('name') as string) ?? d.id]));
   }
 
-  /** Product → top-level category, for category sales. */
-  async catalogIndex(): Promise<CatalogIndex> {
+  /**
+   * Product → top-level category, for category sales. Read once per session
+   * (it reads every product); a failed read is tried again next time.
+   */
+  catalogIndex(): Promise<CatalogIndex> {
+    this.catalogIndexCache ??= this.readCatalogIndex().catch((e) => {
+      this.catalogIndexCache = null;
+      throw e;
+    });
+    return this.catalogIndexCache;
+  }
+
+  private async readCatalogIndex(): Promise<CatalogIndex> {
     const [cats, products] = await Promise.all([
       getDocs(collection(this.db, 'categories')),
       getDocs(collection(this.db, 'products')),
@@ -133,36 +162,60 @@ export class StatsApi {
     }));
   }
 
-  /** Every stock row with its product, variant price and store. */
-  async stockLines(): Promise<StockLine[]> {
-    const [inv, products, stores] = await Promise.all([
-      getDocs(collection(this.db, 'inventory')),
-      getDocs(collection(this.db, 'products')),
-      getDocs(collection(this.db, 'stores')),
-    ]);
-    const storeNames = new Map(stores.docs.map((d) => [d.id, (d.get('name') as string) ?? d.id]));
+  /** Stores for the inventory report's picker (a few hundred at most). */
+  async stores(): Promise<Store[]> {
+    const s = await getDocs(query(collection(this.db, 'stores'), orderBy('name')));
+    return s.docs.map((d) => ({
+      id: d.id,
+      name: (d.get('name') as string) ?? d.id,
+      serviceAreaId: (d.get('serviceAreaId') as string) ?? '',
+      isActive: d.get('isActive') === true,
+      sellerId: outsideSeller(d.get('sellerId')),
+    }));
+  }
+
+  /**
+   * One page of a store's stock rows with their product and variant price.
+   * Only the products on the page are read (30 per query, cached for the
+   * session), not the whole catalogue.
+   */
+  async stockPage(
+    store: Pick<Store, 'id' | 'name'>,
+    after: StockCursor | null,
+    size = STOCK_PAGE_SIZE,
+  ): Promise<StockPage> {
+    const inv = await getDocs(
+      query(
+        collection(this.db, 'inventory'),
+        where('storeId', '==', store.id),
+        orderBy(documentId()),
+        ...(after ? [startAfter(after)] : []),
+        limit(size),
+      ),
+    );
+    const products = await this.catalog.productsByIds(
+      inv.docs.map((d) => (d.get('productId') as string) ?? ''),
+    );
     const variants = new Map<string, { product: string; label: string; pricePaise: number }>();
-    for (const p of products.docs) {
-      const name = (p.get('name') as string) ?? p.id;
-      for (const v of (p.get('variants') as Record<string, unknown>[] | undefined) ?? []) {
-        if (typeof v['id'] !== 'string') continue;
-        variants.set(v['id'], {
-          product: name,
-          label: (v['label'] as string) ?? '',
-          pricePaise: Number(v['pricePaise']) || 0,
-        });
+    for (const p of products.values()) {
+      for (const v of p.variants) {
+        variants.set(v.id, { product: p.name || p.id, label: v.label, pricePaise: v.pricePaise });
       }
     }
-    return inv.docs.map((d) => {
-      const v = variants.get((d.get('variantId') as string) ?? '');
-      return {
-        product: v?.product ?? ((d.get('productId') as string) || 'Unknown product'),
-        variant: v?.label ?? '',
-        store: storeNames.get((d.get('storeId') as string) ?? '') ?? '',
-        quantity: Number(d.get('quantity')) || 0,
-        pricePaise: v?.pricePaise ?? 0,
-      };
-    });
+    return {
+      lines: inv.docs.map((d) => {
+        const v = variants.get((d.get('variantId') as string) ?? '');
+        return {
+          product: v?.product ?? ((d.get('productId') as string) || 'Unknown product'),
+          variant: v?.label ?? '',
+          store: store.name,
+          quantity: Number(d.get('quantity')) || 0,
+          pricePaise: v?.pricePaise ?? 0,
+        };
+      }),
+      cursor: inv.docs.at(-1) ?? null,
+      more: inv.size === size,
+    };
   }
 
   private daysQuery(from: string, to: string) {

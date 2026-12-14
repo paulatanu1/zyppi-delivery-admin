@@ -223,8 +223,11 @@
               @case ('product') {
                 <nz-select
                   nzShowSearch
+                  nzServerSearch
                   nzPlaceHolder="Search products"
                   aria-label="Product"
+                  [nzLoading]="productPicker.searching()"
+                  (nzOnSearch)="productPicker.search($event)"
                   [nzOptions]="productOptions()"
                   [ngModel]="d.linkTarget"
                   (ngModelChange)="patch({ linkTarget: $event })"

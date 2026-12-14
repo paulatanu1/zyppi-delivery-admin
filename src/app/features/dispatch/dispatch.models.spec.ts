@@ -1,10 +1,12 @@
 import { Timestamp } from 'firebase/firestore';
 import {
+  MIN_STALE_MS,
   activityOf,
   ago,
   orderFlagTags,
   toOnlineRider,
   toOrderFlags,
+  staleAfterMs,
   toQueueOrder,
 } from './dispatch.models';
 import {
@@ -29,7 +31,24 @@ describe('dispatch models', () => {
     expect(r({ activeOrderId: 'o1' })).toBe('delivering');
     expect(r({ offerOrderId: 'o2' })).toBe('offered');
     expect(r({ onBreakUntil: Timestamp.fromMillis(now + 60_000) })).toBe('break');
-    expect(r({ at: at(5 * 60_000) })).toBe('stale');
+    expect(r({ at: at(5 * 60_000 + 1) })).toBe('stale');
+  });
+
+  it('"No signal" follows pingFreshSeconds, never under 5 min (QA D-8)', () => {
+    expect(staleAfterMs(undefined)).toBe(MIN_STALE_MS);
+    expect(staleAfterMs(180)).toBe(5 * 60_000);
+    expect(staleAfterMs(300)).toBe(5 * 60_000);
+    expect(staleAfterMs(600)).toBe(10 * 60_000);
+    expect(staleAfterMs(Number.NaN)).toBe(MIN_STALE_MS);
+    const rider = (agoMs: number) =>
+      toOnlineRider('r1', { fullName: 'Asha', presence: { at: at(agoMs) } });
+    // A still rider heartbeating every 250 s is not "No signal" at 4 min.
+    expect(activityOf(rider(4 * 60_000), now, staleAfterMs(300))).toBe('idle');
+    expect(activityOf(rider(5 * 60_000 + 1), now, staleAfterMs(300))).toBe('stale');
+    expect(activityOf(rider(8 * 60_000), now, staleAfterMs(600))).toBe('idle');
+    expect(activityOf(rider(10 * 60_000 + 1), now, staleAfterMs(600))).toBe('stale');
+    // The default threshold is the 5 min floor.
+    expect(activityOf(rider(4 * 60_000), now)).toBe('idle');
   });
 
   it('reads the dispatch queue', () => {

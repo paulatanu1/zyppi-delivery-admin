@@ -10,6 +10,7 @@ import {
   Component,
   DestroyRef,
   computed,
+  effect,
   inject,
   signal,
 } from '@angular/core';
@@ -31,6 +32,7 @@ import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
 import { CatalogApi } from '../catalog/catalog.api';
 import { ImagePicker } from '../catalog/image-picker';
+import { ProductPicker } from '../catalog/product-picker';
 import { SettingsApi } from '../settings/settings.api';
 import { HomeApi } from './home.api';
 import {
@@ -103,9 +105,8 @@ export class HomePage {
   readonly sections = this.api.watchSections();
   readonly clicks = this.api.watchClicks();
   readonly categories = this.catalog.watchCategories();
-  readonly products = this.catalog.watchProducts();
   readonly areas = inject(SettingsApi).watchServiceAreas();
-  readonly status = allReady(this.sections, this.categories, this.products, this.areas);
+  readonly status = allReady(this.sections, this.categories, this.areas);
 
   /** Re-evaluated every 30 s so Live / Scheduled / Ended stay current. */
   readonly now = signal(new Date());
@@ -160,12 +161,20 @@ export class HomePage {
       value: c.id,
     }));
   });
-  readonly productOptions = computed(() =>
-    (this.products.value() ?? []).map((p) => ({
-      label: p.isActive ? p.name : `${p.name} (hidden)`,
-      value: p.id,
-    })),
-  );
+  /** Product ids banners link to (for their labels and the picker). */
+  private readonly linkedProducts = computed(() => {
+    const ids = (this.sections.value() ?? []).flatMap((s) =>
+      s.banners.filter((b) => b.linkType === 'product').map((b) => b.linkTarget),
+    );
+    const e = this.editing()?.banner;
+    if (e?.linkType === 'product') ids.push(e.linkTarget);
+    return ids.filter((id): id is string => !!id);
+  });
+  /** Server search (no listener on the whole catalogue). */
+  readonly productPicker = new ProductPicker(this.catalog, this.linkedProducts, {
+    markHidden: true,
+  });
+  readonly productOptions = this.productPicker.options;
   readonly areaOptions = computed(() =>
     (this.areas.value() ?? []).map((a) => ({
       label: a.isActive ? a.name : `${a.name} (off)`,
@@ -180,7 +189,11 @@ export class HomePage {
 
   constructor() {
     const timer = setInterval(() => this.now.set(new Date()), 30_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      this.productPicker.dispose();
+    });
+    effect(() => void this.productPicker.ensure(this.linkedProducts()));
   }
 
   // ---- read helpers for the template ----
@@ -220,10 +233,10 @@ export class HomePage {
         return (
           this.categoryOptions().find((o) => o.value === b.linkTarget)?.label ?? 'Missing category'
         );
-      case 'product':
-        return (
-          this.productOptions().find((o) => o.value === b.linkTarget)?.label ?? 'Missing product'
-        );
+      case 'product': {
+        const name = this.productPicker.label(b.linkTarget);
+        return name === undefined ? '…' : (name ?? 'Missing product');
+      }
     }
   }
 
@@ -402,7 +415,6 @@ export class HomePage {
     this.sections.retry();
     this.clicks.retry();
     this.categories.retry();
-    this.products.retry();
     this.areas.retry();
   }
 }

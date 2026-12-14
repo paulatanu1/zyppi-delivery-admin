@@ -1,14 +1,19 @@
 import { Injectable, inject } from '@angular/core';
 import {
+  QueryConstraint,
+  QueryDocumentSnapshot,
   Timestamp,
   collection,
   doc,
+  documentId,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
+  startAfter,
   where,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
@@ -25,6 +30,10 @@ import {
   toCategory,
   toProduct,
 } from './catalog.models';
+import { ProductPage, ProductQueryPlan } from './product-query';
+
+/** Where a product page ends (opaque to pages). */
+export type ProductCursor = QueryDocumentSnapshot;
 
 export type ImageFolder = 'products' | 'categories' | 'banners' | 'notifications';
 
@@ -111,7 +120,7 @@ export interface Movement {
   at: Timestamp | null;
 }
 
-/** Catalog reads (live) and writes (callables only; rules block direct writes). */
+/** Catalog reads (live for small collections, paged for products) and writes (callables only). */
 @Injectable({ providedIn: 'root' })
 export class CatalogApi {
   private readonly db = inject(FIRESTORE);
@@ -125,11 +134,95 @@ export class CatalogApi {
     );
   }
 
-  /** Injection context only. Whole catalog (hundreds to a few thousand docs). */
-  watchProducts(): Live<Product[]> {
-    return liveQuery(query(collection(this.db, 'products'), orderBy('name')), (s) =>
-      s.docs.map((d) => toProduct(d.id, d.data())),
+  /** Products by id, kept for the session (names for labels and pickers). */
+  private readonly known = new Map<string, Product>();
+
+  /**
+   * The whole catalogue, read once (no listener). Only where every product
+   * is really needed: the bulk-upload checks and the stock count sheet.
+   */
+  async allProducts(): Promise<Product[]> {
+    const s = await getDocs(query(collection(this.db, 'products'), orderBy('name')));
+    const list = s.docs.map((d) => toProduct(d.id, d.data()));
+    list.forEach((p) => this.known.set(p.id, p));
+    return list;
+  }
+
+  /**
+   * One page of the products list (see product-query.ts). Indexes:
+   * status only → (isActive, name); search → keywords, or (isActive,
+   * keywords) which exists; category → equality only, no composite.
+   */
+  async productPage(
+    plan: ProductQueryPlan,
+    after: ProductCursor | null,
+    size: number,
+  ): Promise<ProductPage<ProductCursor>> {
+    const parts: QueryConstraint[] = plan.equals.map(([f, v]) => where(f, '==', v));
+    if (plan.keyword) parts.push(where('keywords', 'array-contains', plan.keyword));
+    if (plan.orderByName) parts.push(orderBy('name'));
+    if (after) parts.push(startAfter(after));
+    parts.push(limit(size));
+    const s = await getDocs(query(collection(this.db, 'products'), ...parts));
+    const items = s.docs.map((d) => toProduct(d.id, d.data()));
+    items.forEach((p) => this.known.set(p.id, p));
+    return { items, cursor: s.docs.at(-1) ?? null, more: s.size === size };
+  }
+
+  async productById(id: string): Promise<Product | null> {
+    const s = await getDoc(doc(this.db, 'products', id));
+    if (!s.exists()) return null;
+    const p = toProduct(s.id, s.data());
+    this.known.set(p.id, p);
+    return p;
+  }
+
+  /** Products by id (30 per query), from the session cache where known. */
+  async productsByIds(ids: Iterable<string>): Promise<Map<string, Product>> {
+    const want = [...new Set(ids)].filter(Boolean);
+    const missing = want.filter((id) => !this.known.has(id));
+    for (let i = 0; i < missing.length; i += 30) {
+      const s = await getDocs(
+        query(collection(this.db, 'products'), where(documentId(), 'in', missing.slice(i, i + 30))),
+      );
+      s.docs.forEach((d) => this.known.set(d.id, toProduct(d.id, d.data())));
+    }
+    return new Map(
+      want.filter((id) => this.known.has(id)).map((id) => [id, this.known.get(id)!] as const),
     );
+  }
+
+  /** Picker search: up to `n` products whose name or brand has a word starting with `word`. */
+  async searchProducts(word: string, n = 20, activeOnly = false): Promise<Product[]> {
+    const parts: QueryConstraint[] = [where('keywords', 'array-contains', word), limit(n)];
+    if (activeOnly) parts.unshift(where('isActive', '==', true));
+    const s = await getDocs(query(collection(this.db, 'products'), ...parts));
+    const list = s.docs.map((d) => toProduct(d.id, d.data()));
+    list.forEach((p) => this.known.set(p.id, p));
+    return list;
+  }
+
+  /** Counted on the server (1 read per 1,000 products). */
+  async productCounts(): Promise<{ all: number; hidden: number }> {
+    const col = collection(this.db, 'products');
+    const [all, hidden] = await Promise.all([
+      getCountFromServer(col),
+      getCountFromServer(query(col, where('isActive', '==', false))),
+    ]);
+    return { all: all.data().count, hidden: hidden.data().count };
+  }
+
+  /** Products in one category (top-level: categoryId; sub: subcategoryId), counted on the server. */
+  async categoryCount(id: string, sub: boolean): Promise<number> {
+    const s = await getCountFromServer(
+      query(collection(this.db, 'products'), where(sub ? 'subcategoryId' : 'categoryId', '==', id)),
+    );
+    return s.data().count;
+  }
+
+  /** After a save or delete, so labels re-read the product. */
+  forget(id: string): void {
+    this.known.delete(id);
   }
 
   /** Injection context only. */
@@ -191,6 +284,7 @@ export class CatalogApi {
   }
 
   saveProduct(p: ProductPayload): Promise<{ id: string; created: boolean }> {
+    if (p.id) this.forget(p.id);
     return this.callables.call('adminSaveProduct', p);
   }
 
@@ -199,6 +293,7 @@ export class CatalogApi {
   }
 
   deleteProduct(id: string): Promise<unknown> {
+    this.forget(id);
     return this.callables.call('adminDeleteProduct', { id });
   }
 
@@ -214,6 +309,7 @@ export class CatalogApi {
     rows: ImportRow[],
     options: { createMissingCategories?: boolean } = {},
   ): Promise<ImportResult> {
+    this.known.clear();
     return this.callables.call('adminImportProducts', {
       rows,
       createMissingCategories: options.createMissingCategories === true,

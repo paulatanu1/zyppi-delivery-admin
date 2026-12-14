@@ -34,6 +34,19 @@
 </nz-tabs>
 
 <z-page-state [status]="status()" [error]="error()" (retry)="load()">
+  @if (tab() === 'inventory' && stockStoreOptions().length) {
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <span class="font-bold text-[13px]" id="stock-store">Store</span>
+      <nz-select
+        class="min-w-[240px]"
+        nzShowSearch
+        aria-labelledby="stock-store"
+        [nzOptions]="stockStoreOptions()"
+        [ngModel]="stockStoreId()"
+        (ngModelChange)="pickStockStore($event)"
+      />
+    </div>
+  }
   @if (needsSide()) {
     <z-page-state [status]="sideStatus()" [error]="sideError()" (retry)="loadSide()" />
   } @else if (report(); as r) {
@@ -127,6 +140,13 @@
           </tbody>
         </nz-table>
       </div>
+      @if (tab() === 'inventory' && stockMore()) {
+        <div class="flex justify-center mt-4">
+          <button nz-button [nzLoading]="stockLoadingMore()" (click)="loadMoreStock()">
+            Load more stock rows
+          </button>
+        </div>
+      }
     </z-page-state>
   }
 </z-page-state>

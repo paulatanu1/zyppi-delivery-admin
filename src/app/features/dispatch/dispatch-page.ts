@@ -16,6 +16,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzSelectModule } from 'ng-zorro-antd/select';
 import { NzTagModule } from 'ng-zorro-antd/tag';
+import { pageHidden } from '../../core/firebase/live';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
@@ -27,14 +28,21 @@ import { DispatchApi } from './dispatch.api';
 import {
   ACTIVITY_META,
   CANNOT_DELIVER_LABELS,
+  OnlineRider,
   QueueOrder,
+  RiderActivity,
   SOS_LABELS,
   SosAlert,
   activityOf,
   ago,
   mapsLink,
   orderFlagTags,
+  staleAfterMs,
 } from './dispatch.models';
+import { RiderSettingsApi } from '../rider-settings/rider-settings.api';
+
+/** How long the tab must stay hidden before the busy listeners detach (QA A2). */
+export const HIDDEN_PAUSE_MS = 60_000;
 
 /**
  * Dispatch (ops): orders that need a rider or have a delivery problem,
@@ -81,15 +89,30 @@ export class DispatchPage {
   private readonly orders = inject(OrdersApi);
   private readonly message = inject(NzMessageService);
 
-  readonly riders = this.api.watchOnlineRiders();
-  readonly queue = this.api.watchQueue();
+  /**
+   * Riders and the queue change all the time (location pings, offers), so
+   * their listeners detach once this tab has been hidden for more than
+   * HIDDEN_PAUSE_MS, and catch up when it's shown again (QA A2: a quick
+   * look at another tab keeps them). SOS stays live so its alarm still
+   * sounds in the background.
+   */
+  readonly hidden = pageHidden(HIDDEN_PAUSE_MS);
+  readonly riders = this.api.watchOnlineRiders({ paused: this.hidden });
+  readonly queue = this.api.watchQueue({ paused: this.hidden });
   readonly sos = this.api.watchSos();
   readonly areas = inject(SettingsApi).watchServiceAreas();
+  /** config/riders, for when a rider counts as "No signal" (QA D-8). */
+  readonly riderConfig = inject(RiderSettingsApi).watchConfig();
+  readonly staleMs = computed(() =>
+    staleAfterMs(this.riderConfig.value()?.dispatch.pingFreshSeconds),
+  );
   readonly activity = ACTIVITY_META;
   readonly cdLabels = CANNOT_DELIVER_LABELS;
   readonly sosLabels = SOS_LABELS;
   readonly ago = ago;
-  readonly activityOf = activityOf;
+  /** activityOf with this config's "No signal" threshold. */
+  readonly activityOf = (r: OnlineRider, nowMs: number): RiderActivity =>
+    activityOf(r, nowMs, this.staleMs());
   readonly mapsLink = mapsLink;
   readonly flagTags = orderFlagTags;
 
@@ -111,11 +134,13 @@ export class DispatchPage {
     const now = this.now();
     const rank = { idle: 0, offered: 1, delivering: 2, break: 3, stale: 4 };
     return [...(this.riders.value() ?? [])].sort(
-      (a, b) => rank[activityOf(a, now)] - rank[activityOf(b, now)] || a.name.localeCompare(b.name),
+      (a, b) =>
+        rank[this.activityOf(a, now)] - rank[this.activityOf(b, now)] ||
+        a.name.localeCompare(b.name),
     );
   });
   readonly freeCount = computed(
-    () => this.ridersSorted().filter((r) => activityOf(r, this.now()) === 'idle').length,
+    () => this.ridersSorted().filter((r) => this.activityOf(r, this.now()) === 'idle').length,
   );
 
   // Assign dialog.
@@ -127,9 +152,9 @@ export class DispatchPage {
     const now = this.now();
     return this.ridersSorted()
       .filter((r) => !o || r.serviceAreaId === o.serviceAreaId)
-      .filter((r) => ['idle', 'break', 'stale'].includes(activityOf(r, now)))
+      .filter((r) => ['idle', 'break', 'stale'].includes(this.activityOf(r, now)))
       .map((r) => ({
-        label: `${r.name} · ${this.activity[activityOf(r, now)].label}`,
+        label: `${r.name} · ${this.activity[this.activityOf(r, now)].label}`,
         value: r.id,
       }));
   });

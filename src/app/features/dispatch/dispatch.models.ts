@@ -64,6 +64,19 @@ export interface SosAlert {
   at: Timestamp | null;
 }
 
+/** Dispatch states the board shows (waiting, offered, or a problem). */
+export const QUEUE_STATES: DispatchState[] = ['unassigned', 'offered', 'issue'];
+/**
+ * Order statuses that can still need a rider (orders.models OrderStatus minus
+ * delivered and cancelled). zyppi-APP functions/src/account.ts OPEN_ORDER_STATUSES.
+ */
+export const QUEUE_STATUSES = ['placed', 'packed', 'out_for_delivery'];
+
+/** Belt and braces for the query: an open order in a queue state. */
+export function isQueueOrder(o: Pick<QueueOrder, 'status' | 'state'>): boolean {
+  return QUEUE_STATUSES.includes(o.status) && QUEUE_STATES.includes(o.state);
+}
+
 const ts = (v: unknown) => (v instanceof Timestamp ? v : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -196,12 +209,34 @@ export function toSos(id: string, d: Record<string, unknown>): SosAlert {
 
 export type RiderActivity = 'delivering' | 'offered' | 'break' | 'idle' | 'stale';
 
-/** What an online rider is doing; "stale" when the app stopped pinging (3 min). */
-export function activityOf(r: OnlineRider, nowMs = Date.now()): RiderActivity {
+/** "No signal" is never shown sooner than this (QA D-8). */
+export const MIN_STALE_MS = 5 * 60_000;
+
+/**
+ * How old a rider's last saved position may be before the board shows
+ * "No signal": config/riders `dispatch.pingFreshSeconds` (what dispatch
+ * itself trusts), and at least MIN_STALE_MS. A still, idle rider's position
+ * is only re-saved by a heartbeat every few minutes (Batch 7 B7-3/B7-7), so
+ * the old fixed 3 minutes flagged healthy riders (QA D-8).
+ */
+export function staleAfterMs(pingFreshSeconds: number | null | undefined): number {
+  const fresh =
+    typeof pingFreshSeconds === 'number' && Number.isFinite(pingFreshSeconds)
+      ? pingFreshSeconds * 1000
+      : 0;
+  return Math.max(MIN_STALE_MS, fresh);
+}
+
+/** What an online rider is doing; "stale" when no position for `staleMs` ([staleAfterMs]). */
+export function activityOf(
+  r: OnlineRider,
+  nowMs = Date.now(),
+  staleMs = MIN_STALE_MS,
+): RiderActivity {
   if (r.activeOrderId) return 'delivering';
   if (r.offerOrderId) return 'offered';
   if ((r.onBreakUntil?.toMillis() ?? 0) > nowMs) return 'break';
-  if (!r.pingAt || nowMs - r.pingAt.toMillis() > 3 * 60_000) return 'stale';
+  if (!r.pingAt || nowMs - r.pingAt.toMillis() > staleMs) return 'stale';
   return 'idle';
 }
 

@@ -1,11 +1,14 @@
 import { Injectable, inject } from '@angular/core';
-import { collection, limit, orderBy, query, where } from 'firebase/firestore';
+import { Firestore, Query, collection, limit, orderBy, query, where } from 'firebase/firestore';
 import { Callables } from '../../core/firebase/callable';
 import { FIRESTORE } from '../../core/firebase/firebase';
-import { Live, liveQuery } from '../../core/firebase/live';
+import { Live, LiveOptions, liveQuery } from '../../core/firebase/live';
 import {
   OnlineRider,
+  QUEUE_STATES,
+  QUEUE_STATUSES,
   QueueOrder,
+  isQueueOrder,
   SosAlert,
   toOnlineRider,
   toQueueOrder,
@@ -17,26 +20,26 @@ export class DispatchApi {
   private readonly db = inject(FIRESTORE);
   private readonly callables = inject(Callables);
 
-  /** Injection context only. */
-  watchOnlineRiders(): Live<OnlineRider[]> {
+  /** Injection context only. Pass `paused` to detach while nobody is looking. */
+  watchOnlineRiders(options: LiveOptions = {}): Live<OnlineRider[]> {
     return liveQuery(
       query(collection(this.db, 'riders'), where('presence.online', '==', true), limit(300)),
       (s) => s.docs.map((d) => toOnlineRider(d.id, d.data())),
+      options,
     );
   }
 
-  /** Injection context only. Orders waiting for (or offered to) a rider, or with a problem. */
-  watchQueue(): Live<QueueOrder[]> {
+  /**
+   * Injection context only. Open orders waiting for (or offered to) a rider,
+   * or with a problem. Filtering on status in the query keeps cancelled and
+   * delivered orders that still carry an old dispatch state out of the
+   * limit, so they can't crowd live orders off the board.
+   */
+  watchQueue(options: LiveOptions = {}): Live<QueueOrder[]> {
     return liveQuery(
-      query(
-        collection(this.db, 'orders'),
-        where('dispatch.state', 'in', ['unassigned', 'offered', 'issue']),
-        limit(200),
-      ),
-      (s) =>
-        s.docs
-          .map((d) => toQueueOrder(d.id, d.data()))
-          .filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'),
+      queueQuery(this.db),
+      (s) => s.docs.map((d) => toQueueOrder(d.id, d.data())).filter(isQueueOrder),
+      options,
     );
   }
 
@@ -64,4 +67,14 @@ export class DispatchApi {
   resolveSos(id: string, note: string) {
     return this.callables.call<unknown, { ok: true }>('adminResolveSos', { id, note });
   }
+}
+
+/** The dispatch queue query (two `in` filters: Firebase JS SDK ≥ 9.18 allows it). */
+export function queueQuery(db: Firestore): Query {
+  return query(
+    collection(db, 'orders'),
+    where('dispatch.state', 'in', QUEUE_STATES),
+    where('status', 'in', QUEUE_STATUSES),
+    limit(200),
+  );
 }

@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { NzButtonModule } from 'ng-zorro-antd/button';
@@ -8,16 +17,15 @@ import { NzSegmentedModule } from 'ng-zorro-antd/segmented';
 import { NzSelectModule } from 'ng-zorro-antd/select';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzTagModule } from 'ng-zorro-antd/tag';
-import { allReady } from '../../core/firebase/live';
+import { LoadStatus, friendlyFirestoreError } from '../../core/firebase/live';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
 import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
-import { CatalogApi } from '../catalog/catalog.api';
+import { CatalogApi, ProductCursor } from '../catalog/catalog.api';
 import { Category, Product, categoryPath } from '../catalog/catalog.models';
+import { ProductFilter, ProductPager, ProductStatusFilter } from '../catalog/product-query';
 import { ProductEditor } from './product-editor';
-
-type StatusFilter = 'all' | 'active' | 'hidden';
 
 @Component({
   selector: 'z-products-page',
@@ -61,14 +69,39 @@ type StatusFilter = 'all' | 'active' | 'hidden';
 export class ProductsPage {
   private readonly api = inject(CatalogApi);
 
-  readonly products = this.api.watchProducts();
   readonly categories = this.api.watchCategories();
-  readonly status = allReady(this.products, this.categories);
+  /** Pages of 50 from the server (no listener on the whole catalogue). */
+  readonly pager = new ProductPager<ProductCursor>(
+    (plan, after, size) => this.api.productPage(plan, after, size),
+    (id) => this.api.productById(id),
+  );
+  readonly counts = signal<{ all: number; active: number; hidden: number } | null>(null);
+  readonly countsError = signal<string | null>(null);
+  readonly status = computed<LoadStatus>(() => {
+    const c = this.categories.status();
+    if (c !== 'ready') return c;
+    if (this.countsError()) return 'error';
+    return this.counts() ? 'ready' : 'loading';
+  });
 
   readonly search = signal('');
   readonly categoryFilter = signal<string | null>(null);
-  readonly statusFilter = signal<StatusFilter>('all');
+  readonly statusFilter = signal<ProductStatusFilter>('all');
   readonly editing = signal<Product | 'new' | null>(null);
+  /** The server query's inputs; null until categories load (sub vs top). */
+  private readonly filter = computed<ProductFilter | null>(
+    () => {
+      if (this.categories.status() !== 'ready') return null;
+      const categoryId = this.categoryFilter();
+      return {
+        search: this.search().trim(),
+        categoryId,
+        categoryIsSub: !!(categoryId && this.catMap().get(categoryId)?.parentId),
+        status: this.statusFilter(),
+      };
+    },
+    { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  );
 
   readonly catMap = computed(
     () => new Map((this.categories.value() ?? []).map((c) => [c.id, c] as [string, Category])),
@@ -86,29 +119,49 @@ export class ProductsPage {
       ]);
   });
 
-  readonly filtered = computed(() => {
-    const q = this.search().trim().toLowerCase();
-    const cat = this.categoryFilter();
-    const st = this.statusFilter();
-    return (this.products.value() ?? []).filter(
-      (p) =>
-        (!q || p.name.toLowerCase().includes(q) || p.id === q) &&
-        (!cat || p.categoryId === cat || p.subcategoryId === cat) &&
-        (st === 'all' || (st === 'active') === p.isActive),
-    );
+  readonly statusOptions = computed(() => {
+    const c = this.counts();
+    const n = (x: number | undefined) => (x == null ? '' : ` ${x}`);
+    return [
+      { label: `All${n(c?.all)}`, value: 'all' },
+      { label: `In app${n(c?.active)}`, value: 'active' },
+      { label: `Hidden${n(c?.hidden)}`, value: 'hidden' },
+    ];
   });
 
-  readonly counts = computed(() => {
-    const all = this.products.value() ?? [];
-    const hidden = all.filter((p) => !p.isActive).length;
-    return { all: all.length, active: all.length - hidden, hidden };
-  });
+  constructor() {
+    void this.loadCounts();
+    // Re-query when a filter changes; typing waits 300 ms.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastSearch: string | null = null;
+    effect(() => {
+      const filter = this.filter();
+      if (!filter) return;
+      clearTimeout(timer);
+      const typed = lastSearch !== null && filter.search !== lastSearch;
+      lastSearch = filter.search;
+      const run = () => untracked(() => void this.pager.reset(filter));
+      if (typed) timer = setTimeout(run, 300);
+      else run();
+    });
+    inject(DestroyRef).onDestroy(() => clearTimeout(timer));
+  }
 
-  readonly statusOptions = computed(() => [
-    { label: `All ${this.counts().all}`, value: 'all' },
-    { label: `In app ${this.counts().active}`, value: 'active' },
-    { label: `Hidden ${this.counts().hidden}`, value: 'hidden' },
-  ]);
+  private async loadCounts(): Promise<void> {
+    this.countsError.set(null);
+    try {
+      const c = await this.api.productCounts();
+      this.counts.set({ all: c.all, active: c.all - c.hidden, hidden: c.hidden });
+    } catch (e) {
+      this.countsError.set(friendlyFirestoreError(e));
+    }
+  }
+
+  /** A product was saved or deleted: re-read the rows and counts. */
+  onProductChanged(): void {
+    void this.pager.reload();
+    void this.loadCounts();
+  }
 
   path(p: Product): string {
     return categoryPath(this.catMap(), p.categoryId, p.subcategoryId);
@@ -121,7 +174,8 @@ export class ProductsPage {
   }
 
   retry(): void {
-    this.products.retry();
     this.categories.retry();
+    void this.loadCounts();
+    void this.pager.reload();
   }
 }

@@ -21,7 +21,7 @@ import { NzSelectModule } from 'ng-zorro-antd/select';
 import { NzSwitchModule } from 'ng-zorro-antd/switch';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzTagModule } from 'ng-zorro-antd/tag';
-import { LoadStatus, allReady, friendlyFirestoreError } from '../../core/firebase/live';
+import { LoadStatus, allReady, friendlyFirestoreError, loadOnce } from '../../core/firebase/live';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
 import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
@@ -89,7 +89,14 @@ export class InventoryPage {
   private readonly toast = inject(NzMessageService);
 
   readonly stores = this.api.watchStores();
-  readonly products = this.api.watchProducts();
+  /**
+   * Every product, read once when the page opens; retry re-reads. Kept on
+   * purpose (QA A3): this page lists every product for the chosen store,
+   * stocked or not, so it needs the whole catalogue up front, and a
+   * one-time read costs the same as the old listener's first snapshot
+   * without the re-reads on every product change.
+   */
+  readonly products = loadOnce(() => this.api.allProducts());
   readonly baseStatus = allReady(this.stores, this.products);
 
   readonly storeId = signal<string | null>(null);
