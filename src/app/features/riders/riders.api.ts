@@ -53,14 +53,25 @@ export class RidersApi {
     );
   }
 
-  /** Approved riders for the order drawer's picker. */
-  async approved(): Promise<Rider[]> {
+  /**
+   * Approved riders of one service area for the order drawer's picker (all
+   * areas only for an order without one). `alsoUid`, the order's current
+   * rider, is added when they're from another area so the picker can name them.
+   */
+  async approved(serviceAreaId: string, alsoUid: string | null = null): Promise<Rider[]> {
     const s = await getDocs(
-      query(collection(this.db, 'riders'), where('status', '==', 'approved')),
+      query(
+        collection(this.db, 'riders'),
+        where('status', '==', 'approved'),
+        ...(serviceAreaId ? [where('serviceAreaId', '==', serviceAreaId)] : []),
+      ),
     );
-    return s.docs
-      .map((d) => toRider(d.id, d.data()))
-      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const list = s.docs.map((d) => toRider(d.id, d.data()));
+    if (alsoUid && !list.some((r) => r.uid === alsoUid)) {
+      const one = await getDoc(doc(this.db, 'riders', alsoUid)).catch(() => null);
+      if (one?.exists()) list.push(toRider(one.id, one.data()));
+    }
+    return list.sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
   listenRider(uid: string, next: (r: Rider | null) => void, fail: (e: Error) => void): () => void {

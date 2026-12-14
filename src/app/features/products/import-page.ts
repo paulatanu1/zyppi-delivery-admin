@@ -9,6 +9,7 @@ import { NzStepsModule } from 'ng-zorro-antd/steps';
 import { NzSwitchModule } from 'ng-zorro-antd/switch';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzTagModule } from 'ng-zorro-antd/tag';
+import { OnDemandLoad } from '../../core/firebase/live';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { PageHeader } from '../../shared/ui/page-header';
 import { IMAGE_TYPES } from '../../shared/util/image';
@@ -141,7 +142,12 @@ const IMAGE_CONCURRENCY = 5;
 export class ImportPage {
   private readonly api = inject(CatalogApi);
   private readonly categories = this.api.watchCategories();
-  private readonly products = this.api.watchProducts();
+  /**
+   * The whole catalogue, for the checks (existing ids, duplicates). Read
+   * only when a file is chosen for an import, not when the page opens, and
+   * marked stale after an import so the next file reads it again (QA A3).
+   */
+  readonly products = new OnDemandLoad(() => this.api.allProducts());
 
   readonly step = signal<Step>(0);
   readonly fileName = signal<string | null>(null);
@@ -165,7 +171,7 @@ export class ImportPage {
       },
     );
   });
-  /** Live categories and products must be loaded before the checks mean anything. */
+  /** Categories (live) and products (read for this file) must be loaded before the checks mean anything. */
   readonly liveReady = computed(
     () => this.categories.status() === 'ready' && this.products.status() === 'ready',
   );
@@ -385,6 +391,9 @@ export class ImportPage {
       }
       this.sheetRaw.set(nonEmpty);
       this.fileName.set(file.name);
+      // The one full catalogue read, now that an import is under way.
+      const st = this.products.status();
+      if (st === 'idle' || st === 'error') void this.products.fetch();
     } catch {
       this.fileError.set('Couldn’t read that file. Save it as .xlsx and try again.');
     }
@@ -508,6 +517,9 @@ export class ImportPage {
     } finally {
       this.outcomes.set(outcomes.sort((a, b) => a.row - b.row));
       this.progress.set(100);
+      // Stale now: the next file reads the catalogue again, so it is checked
+      // against what was just saved (no read until then).
+      this.products.forget();
     }
   }
 

@@ -5,13 +5,14 @@ import { NzDatePickerModule } from 'ng-zorro-antd/date-picker';
 import { NzIconModule } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzSegmentedModule } from 'ng-zorro-antd/segmented';
+import { NzSelectModule } from 'ng-zorro-antd/select';
 import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzTabsModule } from 'ng-zorro-antd/tabs';
 import { LoadStatus, friendlyFirestoreError } from '../../core/firebase/live';
 import { Chart, ChartOptions } from '../../shared/charts/chart';
 import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
-import { LOW_STOCK } from '../catalog/catalog.models';
+import { LOW_STOCK, Store } from '../catalog/catalog.models';
 import { methodChart, ordersGmvChart, rankChart } from './charts';
 import { exportCsv, exportPdf, exportXlsx, formatCell } from './export';
 import {
@@ -31,7 +32,7 @@ import {
   riderReport,
   salesReport,
 } from './reports.models';
-import { StatsApi } from './stats.api';
+import { StatsApi, StockCursor } from './stats.api';
 import { DayStats, Grain, addDays, daysBetween, istDay, series, sumDays } from './stats.models';
 
 export type ReportKey =
@@ -108,6 +109,7 @@ export const PRESETS: Preset[] = [
     NzDatePickerModule,
     NzIconModule,
     NzSegmentedModule,
+    NzSelectModule,
     NzTableModule,
     NzTabsModule,
     PageHeader,
@@ -152,6 +154,19 @@ export class ReportsPage {
   /** Loaded the first time their tab opens. */
   readonly catalog = signal<CatalogIndex | null>(null);
   readonly stock = signal<StockLine[] | null>(null);
+  /** Inventory report: one store at a time, in pages (STOCK_PAGE_SIZE rows). */
+  readonly stockStores = signal<Store[] | null>(null);
+  readonly stockStoreId = signal<string | null>(null);
+  readonly stockMore = signal(false);
+  readonly stockLoadingMore = signal(false);
+  private stockCursor: StockCursor | null = null;
+  private stockRun = 0;
+  readonly stockStoreOptions = computed(() =>
+    (this.stockStores() ?? []).map((s) => ({
+      label: `${s.name}${s.sellerId ? ' (seller shop)' : ''}${s.isActive ? '' : ' (inactive)'}`,
+      value: s.id,
+    })),
+  );
   readonly sideStatus = signal<LoadStatus>('ready');
   readonly sideError = signal<string | null>(null);
 
@@ -186,9 +201,11 @@ export class ReportsPage {
         return customerReport(this.days(), from, to, grain);
       case 'inventory': {
         const s = this.stock();
-        return s
-          ? inventoryReport(s, LOW_STOCK, `As of ${new Date().toLocaleString('en-IN')}`)
-          : null;
+        if (!s) return null;
+        const r = inventoryReport(s, LOW_STOCK, `As of ${new Date().toLocaleString('en-IN')}`);
+        return this.stockMore()
+          ? { ...r, subtitle: `${r.subtitle} · first ${s.length} rows (load more below)` }
+          : r;
       }
     }
   });
@@ -263,11 +280,63 @@ export class ReportsPage {
     this.sideError.set(null);
     try {
       if (tab === 'categories') this.catalog.set(await this.api.catalogIndex());
-      else this.stock.set(await this.api.stockLines());
+      else await this.loadStock();
       this.sideStatus.set('ready');
     } catch (e) {
       this.sideError.set(friendlyFirestoreError(e));
       this.sideStatus.set('error');
+    }
+  }
+
+  /** First page of the chosen store (default: the first active Zyppi store). */
+  private async loadStock(): Promise<void> {
+    let stores = this.stockStores();
+    if (!stores) {
+      stores = await this.api.stores();
+      this.stockStores.set(stores);
+    }
+    const id =
+      this.stockStoreId() ??
+      (stores.find((s) => s.isActive && !s.sellerId) ?? stores.find((s) => s.isActive) ?? stores[0])
+        ?.id ??
+      null;
+    this.stockStoreId.set(id);
+    const store = stores.find((s) => s.id === id);
+    const mine = ++this.stockRun;
+    if (!store) {
+      this.stock.set([]);
+      this.stockMore.set(false);
+      return;
+    }
+    const page = await this.api.stockPage(store, null);
+    if (mine !== this.stockRun) return;
+    this.stockCursor = page.cursor;
+    this.stockMore.set(page.more);
+    this.stock.set(page.lines);
+  }
+
+  pickStockStore(id: string): void {
+    this.stockStoreId.set(id);
+    this.stock.set(null);
+    this.stockMore.set(false);
+    void this.loadSide();
+  }
+
+  async loadMoreStock(): Promise<void> {
+    const store = this.stockStores()?.find((s) => s.id === this.stockStoreId());
+    if (!store || !this.stockMore() || this.stockLoadingMore()) return;
+    const mine = this.stockRun;
+    this.stockLoadingMore.set(true);
+    try {
+      const page = await this.api.stockPage(store, this.stockCursor);
+      if (mine !== this.stockRun) return;
+      this.stockCursor = page.cursor;
+      this.stockMore.set(page.more);
+      this.stock.update((l) => [...(l ?? []), ...page.lines]);
+    } catch (e) {
+      this.message.error(friendlyFirestoreError(e));
+    } finally {
+      this.stockLoadingMore.set(false);
     }
   }
 

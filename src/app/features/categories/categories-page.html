@@ -9,7 +9,7 @@
 
 <z-page-state
   [status]="status()"
-  [error]="categories.error() ?? products.error()"
+  [error]="categories.error()"
   [empty]="top().length === 0"
   emptyTitle="No categories yet"
   emptyText="Add the first one with New category."

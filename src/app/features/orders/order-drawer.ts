@@ -141,7 +141,7 @@ export class OrderDrawer {
     const o = this.order();
     return o ? onlineRefundable(o) : 0;
   });
-  /** Riders of the order's area first, then the rest. */
+  /** Riders of the order's area (plus its current rider if from elsewhere). */
   readonly riderOptions = computed(() => {
     const area = this.order()?.serviceAreaId;
     const list = [...this.riderList()].sort(
@@ -186,7 +186,7 @@ export class OrderDrawer {
               this.riderChoice.set(o.riderId ?? (o.riderName ? '__manual' : null));
               if (this.canOperate()) {
                 void this.riders
-                  .approved()
+                  .approved(o.serviceAreaId, o.riderId ?? null)
                   .then((r) => this.riderList.set(r))
                   .catch(() => undefined);
               }

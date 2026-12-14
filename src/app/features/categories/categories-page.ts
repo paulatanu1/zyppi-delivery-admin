@@ -5,7 +5,15 @@ import {
   CdkDropList,
   moveItemInArray,
 } from '@angular/cdk/drag-drop';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
 import { NzButtonModule } from 'ng-zorro-antd/button';
@@ -14,7 +22,6 @@ import { NzInputModule } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzSelectModule } from 'ng-zorro-antd/select';
-import { allReady } from '../../core/firebase/live';
 import { Confirm } from '../../shared/ui/confirm';
 import { PageHeader } from '../../shared/ui/page-header';
 import { PageState } from '../../shared/ui/page-state';
@@ -59,8 +66,10 @@ export class CategoriesPage {
   private readonly toast = inject(NzMessageService);
 
   readonly categories = this.api.watchCategories();
-  readonly products = this.api.watchProducts();
-  readonly status = allReady(this.categories, this.products);
+  readonly status = this.categories.status;
+  /** Product counts per category, counted on the server for what's on screen. */
+  private readonly counts = signal(new Map<string, number>());
+  private readonly counting = new Set<string>();
 
   readonly selectedId = signal<string | null>(null);
   /** Local order while a reorder is saving, so the drop doesn't jump back. */
@@ -79,14 +88,6 @@ export class CategoriesPage {
     const s = this.selected();
     return s ? this.ordered(s.id) : [];
   });
-  readonly productCount = computed(() => {
-    const counts = new Map<string, number>();
-    for (const p of this.products.value() ?? []) {
-      counts.set(p.categoryId, (counts.get(p.categoryId) ?? 0) + 1);
-      if (p.subcategoryId) counts.set(p.subcategoryId, (counts.get(p.subcategoryId) ?? 0) + 1);
-    }
-    return counts;
-  });
   readonly parentOptions = computed(() => [
     { label: 'None (top-level category)', value: null },
     ...this.top()
@@ -98,6 +99,17 @@ export class CategoriesPage {
     return !!id && (this.categories.value() ?? []).some((c) => c.parentId === id);
   });
 
+  constructor() {
+    effect(() => {
+      const top = this.top();
+      const subs = this.subs();
+      untracked(() => {
+        this.countShown(top, false);
+        this.countShown(subs, true);
+      });
+    });
+  }
+
   private ordered(parentId: string | null): Category[] {
     const list = (this.categories.value() ?? []).filter((c) => c.parentId === parentId);
     const pending = this.pendingOrder()[parentId ?? ''];
@@ -106,8 +118,21 @@ export class CategoriesPage {
     return pending.map((id) => byId.get(id)).filter((c): c is Category => !!c);
   }
 
-  count(id: string): number {
-    return this.productCount().get(id) ?? 0;
+  /** "…" until counted. */
+  count(id: string): number | string {
+    return this.counts().get(id) ?? '…';
+  }
+
+  /** Counts the shown categories not counted yet (1 read each). */
+  private countShown(list: Category[], sub: boolean): void {
+    for (const c of list) {
+      if (this.counting.has(c.id)) continue;
+      this.counting.add(c.id);
+      this.api.categoryCount(c.id, sub).then(
+        (n) => this.counts.update((m) => new Map(m).set(c.id, n)),
+        () => this.counting.delete(c.id),
+      );
+    }
   }
 
   swatch(c: Category): string {
@@ -215,7 +240,8 @@ export class CategoriesPage {
   }
 
   retry(): void {
+    this.counting.clear();
+    this.counts.set(new Map());
     this.categories.retry();
-    this.products.retry();
   }
 }
