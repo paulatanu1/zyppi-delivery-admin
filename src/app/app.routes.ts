@@ -110,6 +110,16 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'catalogue-approvals',
+        canActivate: [roleGuard],
+        data: { roles: ['catalog'], heading: 'Catalog & growth' },
+        title: 'Catalogue approvals · Zyppi Admin',
+        loadComponent: () =>
+          import('./features/catalogue-approvals/catalogue-approvals-page').then(
+            (m) => m.CatalogueApprovalsPage,
+          ),
+      },
+      {
         path: 'product-requests',
         canActivate: [roleGuard],
         data: { roles: ['catalog'], heading: 'Catalog & growth' },

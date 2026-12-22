@@ -143,6 +143,8 @@ export class AuditPage {
   }
 
   roleLabel(role: string): string {
+    // A seller's own product going live at once (server via: seller_auto).
+    if (role === 'seller') return 'Seller (own product)';
     return isRole(role) ? ROLE_LABELS[role] : role;
   }
 

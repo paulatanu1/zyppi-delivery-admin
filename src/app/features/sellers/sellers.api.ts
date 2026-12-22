@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import {
+  QueryDocumentSnapshot,
   Timestamp,
   collection,
   collectionGroup,
@@ -277,43 +278,34 @@ export class SellersApi {
 
   // ---- Product requests -------------------------------------------------------
 
-  /** Injection context only. Pending first, newest first. */
+  /** Injection context only. Waiting requests, newest first. Index (status, at). */
   watchProductRequests(): Live<ProductRequest[]> {
     return liveQuery(
-      query(collection(this.db, 'productRequests'), orderBy('at', 'desc'), limit(300)),
-      (s) =>
-        s.docs.map((d) => {
-          const p = (d.get('payload') ?? {}) as Record<string, unknown>;
-          return {
-            id: d.id,
-            sellerId: d.get('sellerId') ?? '',
-            sellerName: d.get('sellerName') ?? '',
-            kind: d.get('kind') === 'edit' ? 'edit' : 'new',
-            productId: d.get('productId') ?? null,
-            payload: {
-              name: (p['name'] as string) ?? '',
-              description: (p['description'] as string) ?? '',
-              categoryId: (p['categoryId'] as string) ?? '',
-              imageUrl: (p['imageUrl'] as string | null) ?? null,
-              brand: typeof p['brand'] === 'string' ? p['brand'] : null,
-              variants: ((p['variants'] as Record<string, unknown>[] | undefined) ?? []).map(
-                (v) => ({
-                  label: String(v['label'] ?? ''),
-                  mrpPaise: Number(v['mrpPaise']) || 0,
-                  gtin: typeof v['gtin'] === 'string' ? v['gtin'] : null,
-                }),
-              ),
-              details: p['details'] ?? null,
-            },
-            suggestedSubcategory:
-              typeof d.get('suggestedSubcategory') === 'string'
-                ? (d.get('suggestedSubcategory') as string)
-                : null,
-            status: d.get('status') ?? 'pending',
-            at: ts(d.get('at')),
-          };
-        }),
+      query(
+        collection(this.db, 'productRequests'),
+        where('status', '==', 'pending'),
+        orderBy('at', 'desc'),
+        limit(200),
+      ),
+      (s) => s.docs.map(toProductRequest),
     );
+  }
+
+  /**
+   * Reviewed requests, newest first, read once (no listener). Sellers' own
+   * new products also land here as approved; they are checked in
+   * Catalogue approvals.
+   */
+  async reviewedProductRequests(size = 50): Promise<ProductRequest[]> {
+    const s = await getDocs(
+      query(
+        collection(this.db, 'productRequests'),
+        where('status', 'in', ['approved', 'rejected']),
+        orderBy('at', 'desc'),
+        limit(size),
+      ),
+    );
+    return s.docs.map(toProductRequest);
   }
 
   /**
@@ -333,4 +325,34 @@ export class SellersApi {
       ...opts,
     });
   }
+}
+
+function toProductRequest(d: QueryDocumentSnapshot): ProductRequest {
+  const p = (d.get('payload') ?? {}) as Record<string, unknown>;
+  return {
+    id: d.id,
+    sellerId: d.get('sellerId') ?? '',
+    sellerName: d.get('sellerName') ?? '',
+    kind: d.get('kind') === 'edit' ? 'edit' : 'new',
+    productId: d.get('productId') ?? null,
+    payload: {
+      name: (p['name'] as string) ?? '',
+      description: (p['description'] as string) ?? '',
+      categoryId: (p['categoryId'] as string) ?? '',
+      imageUrl: (p['imageUrl'] as string | null) ?? null,
+      brand: typeof p['brand'] === 'string' ? p['brand'] : null,
+      variants: ((p['variants'] as Record<string, unknown>[] | undefined) ?? []).map((v) => ({
+        label: String(v['label'] ?? ''),
+        mrpPaise: Number(v['mrpPaise']) || 0,
+        gtin: typeof v['gtin'] === 'string' ? v['gtin'] : null,
+      })),
+      details: p['details'] ?? null,
+    },
+    suggestedSubcategory:
+      typeof d.get('suggestedSubcategory') === 'string'
+        ? (d.get('suggestedSubcategory') as string)
+        : null,
+    status: d.get('status') ?? 'pending',
+    at: ts(d.get('at')),
+  };
 }

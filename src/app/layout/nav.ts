@@ -68,6 +68,12 @@ export const NAV: NavGroup[] = [
         roles: ['catalog', 'ops'],
       },
       {
+        label: 'Catalogue approvals',
+        icon: 'audit',
+        link: '/catalogue-approvals',
+        roles: ['catalog'],
+      },
+      {
         label: 'Product requests',
         icon: 'file-search',
         link: '/product-requests',
