@@ -92,4 +92,12 @@ export const ACTION_LABELS: Record<string, string> = {
   'staff.removeRole': 'Removed staff access',
   'release.publish': 'Release published',
   'release.serverEnforce': 'Server version check changed',
+  'product.create': 'Product added',
+  'product.update': 'Product changed',
+  'product.delete': 'Product deleted',
+  'product.checked': "Seller's product checked",
+  'product.takeDown': "Seller's product taken down",
+  'categoryRequest.approve': 'Sub-category suggestion approved',
+  'categoryRequest.reject': 'Sub-category suggestion refused',
+  'seller.trustedCatalog': 'Seller catalogue trust changed',
 };

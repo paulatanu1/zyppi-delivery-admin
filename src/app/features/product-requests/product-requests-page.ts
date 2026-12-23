@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { NzAlertModule } from 'ng-zorro-antd/alert';
 import { NzButtonModule } from 'ng-zorro-antd/button';
 import { NzImageModule } from 'ng-zorro-antd/image';
@@ -8,6 +9,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzTabsModule } from 'ng-zorro-antd/tabs';
 import { NzTagModule } from 'ng-zorro-antd/tag';
+import { loadOnce } from '../../core/firebase/live';
 import { RupeesPipe } from '../../shared/pipes/rupees.pipe';
 import { WhenPipe } from '../../shared/pipes/when.pipe';
 import { PageHeader } from '../../shared/ui/page-header';
@@ -21,6 +23,7 @@ import { RequestDetails, toRequestDetails } from './request-details';
   selector: 'z-product-requests-page',
   imports: [
     FormsModule,
+    RouterLink,
     NzAlertModule,
     NzButtonModule,
     NzImageModule,
@@ -40,20 +43,19 @@ import { RequestDetails, toRequestDetails } from './request-details';
       subtitle="New products and edits from sellers. Approving adds them to the catalogue; the seller then sets price and stock."
     />
     <z-page-state
-      [status]="requests.status()"
-      [error]="requests.error()"
-      [empty]="(requests.value() ?? []).length === 0"
-      emptyTitle="No requests yet"
-      emptyText="Sellers send products from the Zyppi Seller app."
-      (retry)="requests.retry()"
+      [status]="list().status()"
+      [error]="list().error()"
+      [empty]="false"
+      (retry)="list().retry()"
     >
-      <nz-tabs
-        [nzSelectedIndex]="showDone() ? 1 : 0"
-        (nzSelectedIndexChange)="showDone.set($event === 1)"
-      >
+      <nz-tabs [nzSelectedIndex]="showDone() ? 1 : 0" (nzSelectedIndexChange)="setTab($event)">
         <nz-tab [nzTitle]="'To review (' + pending().length + ')'"></nz-tab>
         <nz-tab nzTitle="Reviewed"></nz-tab>
       </nz-tabs>
+      <p class="z-caption mt-0">
+        Sellers' own new products go live at once: check them in
+        <a routerLink="/catalogue-approvals">Catalogue approvals</a>.
+      </p>
       <div class="grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(300px, 1fr))">
         @for (r of shown(); track r.id) {
           <div class="z-card p-4 flex gap-3">
@@ -235,16 +237,27 @@ export class ProductRequestsPage {
   private readonly api = inject(SellersApi);
   private readonly toast = inject(NzMessageService);
 
+  /** Waiting requests, live (server filter: status pending). */
   readonly requests = this.api.watchProductRequests();
+  /** The newest reviewed ones, read once when the tab opens. */
+  private reviewedWanted = false;
+  readonly reviewed = loadOnce(() =>
+    this.reviewedWanted ? this.api.reviewedProductRequests() : Promise.resolve([]),
+  );
   readonly showDone = signal(false);
-  readonly pending = computed(() =>
-    (this.requests.value() ?? []).filter((r) => r.status === 'pending'),
-  );
+  readonly list = computed(() => (this.showDone() ? this.reviewed : this.requests));
+  readonly pending = computed(() => this.requests.value() ?? []);
   readonly shown = computed(() =>
-    this.showDone()
-      ? (this.requests.value() ?? []).filter((r) => r.status !== 'pending')
-      : this.pending(),
+    this.showDone() ? (this.reviewed.value() ?? []) : this.pending(),
   );
+
+  setTab(index: number): void {
+    this.showDone.set(index === 1);
+    if (index === 1) {
+      this.reviewedWanted = true;
+      this.reviewed.retry();
+    }
+  }
   readonly busy = signal<string | null>(null);
   readonly rejecting = signal<ProductRequest | null>(null);
   readonly reason = signal('');
